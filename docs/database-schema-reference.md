@@ -1392,3 +1392,63 @@ Only 7 reference tables contain pre-seeded rows; all 23 transactional, user, and
 | `CK_OwnerDocuments_Status` | `VerificationStatus` | `([VerificationStatus]='EXPIRED' OR [VerificationStatus]='REJECTED' OR [VerificationStatus]='VERIFIED' OR [VerificationStatus]='PENDING')` |
 | `CK_OwnerDocuments_Type` | `DocumentType` | `([DocumentType]='OTHER' OR [DocumentType]='OWNERSHIP_PROOF' OR [DocumentType]='BUSINESS_LICENSE' OR [DocumentType]='DRIVING_LICENSE' OR [DocumentType]='PAN' OR [DocumentType]='AADHAAR')` |
 | `CK_OwnerDocuments_Verification` | *(table-level)* | `([VerificationStatus]='VERIFIED' AND [VerifiedAt] IS NOT NULL AND [VerifiedBy] IS NOT NULL OR [VerificationStatus]<>'VERIFIED')` |
+
+---
+
+## 5. SQLAlchemy 2.x Model-to-Table Mapping
+
+The FastAPI backend (`Backend/app/`) maps all **30 live `AgriRentDB` tables** using **SQLAlchemy 2.x** (`sqlalchemy>=2.0.36` + `pyodbc>=5.3.0` inside `Backend/.venv`). Live connectivity to `THEJAS\SQLEXPRESS` / `AgriRentDB` via `ODBC Driver 18 for SQL Server` was verified (`('AgriRentDB', 30)`), and targeting `sqlalchemy>=2.0.36` avoids the `SAWarning: Unrecognized server version info '17.0.1000.7'` emitted by `SQLAlchemy 2.0.29` on SQL Server 2025.
+
+> [!IMPORTANT]
+> - **Target Model Layout (Phase 2):** `Backend/app/models/*.py` defines explicit declarative mappings (`__tablename__` + `__table_args__ = {"schema": "<schema>"}`) against the immutable `AgriRentDB` tables—never call `Base.metadata.create_all()` or alter database DDL from ORM models.
+> - **Pending Auth Token Tables:** `auth.EmailVerificationTokens` and `auth.PasswordResetTokens` do **not** exist in the 30 live tables and remain documented in [`docs/sql/add-auth-token-tables.sql`](./sql/add-auth-token-tables.sql) pending user approval; do not register active runtime ORM classes for them until the SQL script is executed.
+
+### Package Structure (`Backend/app/models/`)
+
+- `Backend/app/models/base.py`: Shared `Base(DeclarativeBase)` and SQL Server type/convention helpers.
+- `Backend/app/models/__init__.py`: Re-exports all 30 ORM model classes for repository imports and Alembic/metadata inspection (read-only).
+- One module per SQL Server schema: `agri.py`, `auth.py`, `billing.py`, `booking.py`, `communication.py`, `core.py`, `engagement.py`, `market.py`.
+
+### Complete 30-Table Mapping
+
+| Module (`Backend/app/models/...`) | SQLAlchemy Model Class | Exact SQL Server Table | Surrogate PK (`bigint IDENTITY`) | `RowVersion` (`TIMESTAMP`) | Key Constraints / Notes |
+|---|---|---|---|---|---|
+| `agri.py` | `Crop` | `[agri].[Crops]` | `CropId` | No | `UQ_Crops_CropName`, 17 seeded rows |
+| `agri.py` | `CropOperation` | `[agri].[CropOperations]` | `CropOperationId` | No | `UQ_CropOperations_Code`, 138 seeded rows |
+| `agri.py` | `OperationEquipmentCategory` | `[agri].[OperationEquipmentCategories]` | `OperationEquipmentCategoryId` | No | `UQ_OperationEquipment`, 341 seeded rows |
+| `auth.py` | `User` | `[auth].[Users]` | `UserId` | Yes | `UQ_Users_NormalizedEmail`, `CK_Users_NormalizedEmail` |
+| `auth.py` | `Role` | `[auth].[Roles]` | `RoleId` | Yes | `UQ_Roles_NormalizedRoleName`, 4 seeded rows |
+| `auth.py` | `UserRole` | `[auth].[UserRoles]` | `UserRoleId` | No | `UQ_UserRoles_UserId_RoleId`, 3 `NO_ACTION` FKs |
+| `auth.py` | `RefreshToken` | `[auth].[RefreshTokens]` | `RefreshTokenId` | Yes | `TokenHash` (`binary(32)`), `TokenFamilyId` (`uniqueidentifier`), self-FK `ReplacedByTokenId` |
+| `billing.py` | `PaymentOrder` | `[billing].[PaymentOrders]` | `PaymentOrderId` | Yes | `UQ_PaymentOrders_IdempotencyKey`, `UQ_PaymentOrders_OrderNumber` |
+| `billing.py` | `PaymentTransaction` | `[billing].[PaymentTransactions]` | `PaymentTransactionId` | No | Filtered unique index `UX_PaymentTransactions_ProviderTransaction` |
+| `billing.py` | `PaymentWebhookEvent` | `[billing].[PaymentWebhookEvents]` | `PaymentWebhookEventId` | No | `UQ_PaymentWebhookEvents_ProviderEvent`, `CK_Webhook_Payload` (`isjson = 1`) |
+| `billing.py` | `Refund` | `[billing].[Refunds]` | `RefundId` | No | `UQ_Refunds_RefundNumber`, filtered unique index `UX_Refunds_ProviderRefundId` |
+| `booking.py` | `Booking` | `[booking].[Bookings]` | `BookingId` | Yes | `UQ_Bookings_BookingNumber`, serialized via `UPDLOCK, HOLDLOCK` |
+| `booking.py` | `BookingCharge` | `[booking].[BookingCharges]` | `BookingChargeId` | No | Itemized charges (`RENTAL`, `SECURITY_DEPOSIT`, `DELIVERY`, `TAX`, etc.) |
+| `booking.py` | `BookingStatusHistory` | `[booking].[BookingStatusHistory]` | `BookingStatusHistoryId` | No | Immutable status transition audit trail |
+| `communication.py` | `Conversation` | `[communication].[Conversations]` | `ConversationId` | No | `CK_Conversations_Type` (`DIRECT`, `BOOKING`, `SUPPORT`, `GROUP`) |
+| `communication.py` | `ConversationParticipant` | `[communication].[ConversationParticipants]` | `ConversationParticipantId` | No | `UQ_ConversationParticipants` (`ConversationId`, `UserId`) |
+| `communication.py` | `Message` | `[communication].[Messages]` | `MessageId` | No | `CK_Messages_Content`, `CK_Messages_Type` |
+| `communication.py` | `Notification` | `[communication].[Notifications]` | `NotificationId` | No | Filtered index `IX_Notifications_User_Unread` (`IsRead = 0`) |
+| `core.py` | `State` | `[core].[States]` | `StateId` | Yes | `UQ_States_StateCode`, `UQ_States_StateName`, 36 seeded rows |
+| `core.py` | `District` | `[core].[Districts]` | `DistrictId` | Yes | `UQ_Districts_State_DistrictName`, 233 seeded rows |
+| `core.py` | `Address` | `[core].[Addresses]` | `AddressId` | Yes | `CK_Addresses_LocationCoordinates` (`Latitude`/`Longitude` pair) |
+| `core.py` | `AuditLog` | `[core].[AuditLogs]` | `AuditLogId` | No | `CreatedAt` is `datetime2(3)`; `OldValues`/`NewValues` (`isjson = 1`) |
+| `engagement.py` | `Dispute` | `[engagement].[Disputes]` | `DisputeId` | Yes | `UQ_Disputes_DisputeNumber`, `CK_Disputes_Status`, `CK_Disputes_Type` |
+| `engagement.py` | `Review` | `[engagement].[Reviews]` | `ReviewId` | No | `UQ_Reviews_Booking_Reviewer`, `CK_Reviews_Rating`, `CK_Reviews_Users` |
+| `engagement.py` | `SavedEquipment` | `[engagement].[SavedEquipment]` | `SavedEquipmentId` | No | `UQ_SavedEquipment_User_Equipment` |
+| `market.py` | `EquipmentCategory` | `[market].[EquipmentCategories]` | `CategoryId` | Yes | `UQ_EquipmentCategories_Slug`, self-FK `ParentCategoryId`, 17 seeded rows |
+| `market.py` | `Equipment` | `[market].[Equipment]` | `EquipmentId` | Yes | `UQ_Equipment_Slug`, `Status = 'PUBLISHED'` & `IsVerified = 1` gate |
+| `market.py` | `EquipmentImage` | `[market].[EquipmentImages]` | `EquipmentImageId` | No | `UQ_EquipmentImages_StorageKey`, filtered unique index `UX_EquipmentImages_Primary` |
+| `market.py` | `EquipmentAvailabilityBlock` | `[market].[EquipmentAvailabilityBlocks]` | `AvailabilityBlockId` | No | `CK_AvailabilityBlocks_Date`, `CK_AvailabilityBlocks_Type` |
+| `market.py` | `OwnerDocument` | `[market].[OwnerDocuments]` | `OwnerDocumentId` | Yes | `UQ_OwnerDocuments_StorageKey`, `CK_OwnerDocuments_Verification` |
+
+### SQLAlchemy 2.x Column & Relationship Conventions
+
+1. **Explicit Column Name Binding:** Map Python `snake_case` attributes explicitly to exact PascalCase SQL Server column names (e.g., `user_id: Mapped[int] = mapped_column("UserId", BigInteger, primary_key=True, autoincrement=True)`), preserving case-accurate `AgriRentDB` column names without altering SQL Server.
+2. **Schema-Qualified Foreign Keys:** All `ForeignKey(...)` definitions must include the SQL Server schema prefix (`ForeignKey("auth.Users.UserId", ondelete="NO ACTION", onupdate="NO ACTION")`). Never enable ORM `cascade="all, delete-orphan"` against referenced parent entities, because all 49 FKs enforce `NO_ACTION`.
+3. **Server-Generated `RowVersion` Columns:** On the 12 `RowVersion` tables, map `row_version: Mapped[bytes] = mapped_column("RowVersion", TIMESTAMP, server_default=FetchedValue(), nullable=False)` and never pass `row_version` in `INSERT` or `UPDATE` value dicts (use it only in `WHERE` predicates for optimistic concurrency).
+4. **Explicitly Normalized Columns:** `auth.Users.NormalizedEmail` and `auth.Roles.NormalizedRoleName` are regular `nvarchar` columns guarded by `CHECK` constraints—always populate them via `.strip().upper()` in application/repository code before flush.
+5. **Typed Precision Mapping:** Map `decimal(18,2)` / `decimal(10,2)` / `decimal(9,6)` to `Numeric(precision, scale, asdecimal=True)` so Python always uses `decimal.Decimal`, `binary(32)` to `LargeBinary(32)`, and `uniqueidentifier` to `UNIQUEIDENTIFIER(as_uuid=True)`.
+
