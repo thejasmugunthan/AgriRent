@@ -96,7 +96,8 @@ frontend/src/
    }
    ```
 2. **Fix `src/services/marketplaceApi.ts` & Retire `src/api/machineApi.js` `:8000` Collision**:
-   - Currently `marketplaceApi.ts` defaults `API_ORIGIN` to `"http://localhost:5000"`, which causes `v1Client` (`${API_ORIGIN}/api/v1`) to hit Express instead of FastAPI. In development, `httpClient` must use **relative base URL `/api/v1`** (letting Vite proxy to `:8000`), and in production use `import.meta.env.VITE_API_V1_BASE_URL`.
+   - `marketplaceApi.ts` defaults `API_ORIGIN` to `""` (empty string when `VITE_API_BASE_URL` is unset) so `v1Client` (`/api/v1`) routes cleanly through Vite's dev proxy to FastAPI `:8000`, while `legacyClient` stays pointed at `${API_ORIGIN || "http://localhost:5000"}/api` (or `VITE_LEGACY_API_BASE_URL`) for Express `/api/machines` fallback during progressive migration.
+   - `queryIntelligentSearch` invokes `POST /api/v1/intelligence/search` on `backend/` (`:8000`), which delegates internally via `httpx` to the dedicated `intelligence/` FastAPI service (`:8001`).
    - `src/api/machineApi.js` currently calls `http://127.0.0.1:8000${endpoint}` for legacy ML `predictPrice`. Remove that call immediately so legacy JSX pages do not collide with the new FastAPI server on `:8000`.
 
 ---
@@ -152,7 +153,7 @@ All `/api/v1` requests flow through a single typed client (`services/httpClient.
 
 ## 6. Native WebSocket Hook (`hooks/useWebSocket.ts`)
 
-Replaces `socket.io-client` (`Backend/server.js` legacy Socket.IO) with a lightweight native browser `WebSocket` hook targeting FastAPI's `/api/v1/ws`:
+Replaces `socket.io-client` (`backend/server.js` legacy Socket.IO) with a lightweight native browser `WebSocket` hook targeting FastAPI's `/api/v1/ws`:
 
 ```mermaid
 stateDiagram-v2

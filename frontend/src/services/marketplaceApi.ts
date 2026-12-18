@@ -8,9 +8,14 @@ import type {
   MarketplaceSearchParams,
 } from "@/types/marketplace";
 
-const API_ORIGIN =
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_BASE_URL || "http://localhost:5000";
+const env = (
+  import.meta as unknown as { env?: Record<string, string | undefined> }
+).env;
+
+const API_ORIGIN = (env?.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
+const LEGACY_API_BASE_URL =
+  (env?.VITE_LEGACY_API_BASE_URL ?? "").trim().replace(/\/+$/, "") ||
+  `${API_ORIGIN || "http://localhost:5000"}/api`;
 
 const v1Client = axios.create({
   baseURL: `${API_ORIGIN}/api/v1`,
@@ -18,7 +23,7 @@ const v1Client = axios.create({
 });
 
 const legacyClient = axios.create({
-  baseURL: `${API_ORIGIN}/api`,
+  baseURL: LEGACY_API_BASE_URL,
   timeout: 8000,
 });
 
@@ -277,6 +282,161 @@ export async function fetchFeaturedReviews(): Promise<ApiResult<FeaturedReview[]
   }
 }
 
+interface RawInterpretedQuery {
+  crop?: string;
+  cropName?: string;
+  crop_name?: string;
+  operation?: string;
+  operationName?: string;
+  operation_name?: string;
+  operationKeyword?: string;
+  operation_keyword?: string;
+  category?: string;
+  categoryName?: string;
+  category_name?: string;
+  categorySlug?: string;
+  category_slug?: string;
+  location?: string;
+  district?: string;
+  state?: string;
+}
+
+interface RawIntelligenceRecommendation {
+  equipmentId?: string | number;
+  EquipmentId?: string | number;
+  equipment_id?: string | number;
+  id?: string | number;
+  equipmentName?: string;
+  EquipmentName?: string;
+  equipment_name?: string;
+  name?: string;
+  categoryName?: string;
+  CategoryName?: string;
+  category_name?: string;
+  operationName?: string;
+  OperationName?: string;
+  operation_name?: string;
+  cropName?: string;
+  CropName?: string;
+  crop_name?: string;
+  locationLabel?: string;
+  LocationLabel?: string;
+  location_label?: string;
+  districtName?: string;
+  district_name?: string;
+  stateName?: string;
+  state_name?: string;
+  availabilityStatus?: string;
+  AvailabilityStatus?: string;
+  availability_status?: string;
+  isBookable?: boolean;
+  IsBookable?: boolean;
+  is_bookable?: boolean;
+  bookable?: boolean;
+  rentalPricePerDay?: number | string;
+  RentalPricePerDay?: number | string;
+  rental_price_per_day?: number | string;
+  estimatedTotal?: number | string | null;
+  estimated_total?: number | string | null;
+  reason?: string;
+  reasons?: string[];
+}
+
+function mapInterpretedQuery(raw?: RawInterpretedQuery | null): {
+  crop?: string;
+  operation?: string;
+  category?: string;
+  location?: string;
+} {
+  if (!raw || typeof raw !== "object") {
+    return {};
+  }
+  return {
+    crop: raw.crop ?? raw.cropName ?? raw.crop_name ?? undefined,
+    operation:
+      raw.operation ??
+      raw.operationName ??
+      raw.operation_name ??
+      raw.operationKeyword ??
+      raw.operation_keyword ??
+      undefined,
+    category:
+      raw.category ??
+      raw.categoryName ??
+      raw.category_name ??
+      raw.categorySlug ??
+      raw.category_slug ??
+      undefined,
+    location: raw.location ?? raw.district ?? raw.state ?? undefined,
+  };
+}
+
+function mapIntelligenceRecommendation(
+  raw: RawIntelligenceRecommendation,
+  interpreted: { crop?: string; operation?: string }
+): IntelligenceRecommendation {
+  const isBookable = Boolean(
+    raw.isBookable ?? raw.IsBookable ?? raw.is_bookable ?? raw.bookable ?? false
+  );
+  const locationParts = [
+    raw.districtName ?? raw.district_name,
+    raw.stateName ?? raw.state_name,
+  ].filter(Boolean);
+  const rawEstimatedTotal = raw.estimatedTotal ?? raw.estimated_total;
+  const reasonText =
+    raw.reason ||
+    (Array.isArray(raw.reasons) ? raw.reasons.filter(Boolean).join(" ") : "") ||
+    "Matched agricultural operation and marketplace criteria.";
+
+  return {
+    equipmentId: String(
+      raw.equipmentId ?? raw.EquipmentId ?? raw.equipment_id ?? raw.id ?? ""
+    ),
+    equipmentName: String(
+      raw.equipmentName ??
+        raw.EquipmentName ??
+        raw.equipment_name ??
+        raw.name ??
+        "Agricultural Equipment"
+    ),
+    categoryName: String(
+      raw.categoryName ?? raw.CategoryName ?? raw.category_name ?? "Equipment"
+    ),
+    operationName: String(
+      raw.operationName ??
+        raw.OperationName ??
+        raw.operation_name ??
+        interpreted.operation ??
+        "Field Operation"
+    ),
+    cropName:
+      raw.cropName ?? raw.CropName ?? raw.crop_name ?? interpreted.crop ?? undefined,
+    locationLabel: String(
+      raw.locationLabel ??
+        raw.LocationLabel ??
+        raw.location_label ??
+        (locationParts.length > 0
+          ? locationParts.join(", ")
+          : "Location verified on booking")
+    ),
+    availabilityStatus: String(
+      raw.availabilityStatus ??
+        raw.AvailabilityStatus ??
+        raw.availability_status ??
+        (isBookable ? "AVAILABLE" : "UNAVAILABLE")
+    ),
+    isBookable,
+    rentalPricePerDay: Number(
+      raw.rentalPricePerDay ?? raw.RentalPricePerDay ?? raw.rental_price_per_day ?? 0
+    ),
+    estimatedTotal:
+      rawEstimatedTotal !== undefined && rawEstimatedTotal !== null
+        ? Number(rawEstimatedTotal)
+        : undefined,
+    reason: reasonText,
+  };
+}
+
 export async function queryIntelligentSearch(
   prompt: string,
   location?: string
@@ -295,23 +455,63 @@ export async function queryIntelligentSearch(
     const res = await v1Client.post(
       "/intelligence/search",
       { query: prompt, location: location || undefined },
-      { headers: getAuthHeader() }
+      { headers: getAuthHeader(), timeout: 12000 }
     );
-    const payload = res.data?.data || res.data || {};
+
+    if (res.data?.success === false) {
+      const apiError =
+        res.data?.error?.message ||
+        "Intelligent search request could not be completed";
+      return {
+        data: { interpretedQuery: {}, recommendations: [] },
+        source: "empty",
+        error: apiError,
+      };
+    }
+
+    const envelopeData =
+      res.data && typeof res.data === "object" && "data" in res.data
+        ? res.data.data
+        : res.data;
+    const payload =
+      envelopeData && typeof envelopeData === "object" ? envelopeData : {};
+
+    const rawInterpreted: RawInterpretedQuery | undefined =
+      payload.interpretedQuery ??
+      payload.interpreted_query ??
+      payload.parsedFilters ??
+      payload.parsed_filters ??
+      payload.filters;
+    const interpretedQuery = mapInterpretedQuery(rawInterpreted);
+
+    const rawRecommendations: unknown = Array.isArray(envelopeData)
+      ? envelopeData
+      : payload.recommendations ?? payload.items ?? payload.results ?? [];
+
+    const recommendations = Array.isArray(rawRecommendations)
+      ? (rawRecommendations as RawIntelligenceRecommendation[]).map((item) =>
+          mapIntelligenceRecommendation(item, interpretedQuery)
+        )
+      : [];
+
     return {
       data: {
-        interpretedQuery: payload.interpretedQuery || {},
-        recommendations: Array.isArray(payload.recommendations)
-          ? payload.recommendations
-          : [],
+        interpretedQuery,
+        recommendations,
       },
       source: "v1",
     };
   } catch (err) {
+    const axiosMessage = axios.isAxiosError(err)
+      ? (err.response?.data as { error?: { message?: string }; detail?: string } | undefined)
+          ?.error?.message ||
+        (err.response?.data as { detail?: string } | undefined)?.detail
+      : undefined;
     const message =
-      err instanceof Error
+      axiosMessage ||
+      (err instanceof Error
         ? err.message
-        : "Intelligent search service is not connected yet";
+        : "Intelligent search service is not connected yet");
     return {
       data: { interpretedQuery: {}, recommendations: [] },
       source: "empty",

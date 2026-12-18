@@ -1,6 +1,6 @@
 # AgriRent API Contracts (`/api/v1`)
 
-This document defines the REST and WebSocket API contracts for the AgriRent **Python FastAPI** backend (`Backend/app/`) backed by **SQLAlchemy 2.x + pyodbc** on SQL Server `AgriRentDB` (`THEJAS\SQLEXPRESS`). It specifies response envelopes, Pydantic v2 validation schemas, pagination/filtering, `422` error normalization, `Idempotency-Key`, `RowVersion` optimistic concurrency, all `/api/v1` module routes, `/api/v1/ws`, OpenAPI-to-TypeScript generation, and Express-to-FastAPI compatibility notes.
+This document defines the REST and WebSocket API contracts for the AgriRent **Python FastAPI** backend (`backend/app/`, port `8000`) backed by **SQLAlchemy 2.x + pyodbc** on SQL Server `AgriRentDB` (`THEJAS\SQLEXPRESS`), and its internal `httpx` delegation to the dedicated **`intelligence/`** FastAPI microservice (`intelligence/app/`, port `8001`). It specifies response envelopes, Pydantic v2 validation schemas, pagination/filtering, `422` error normalization, `Idempotency-Key`, `RowVersion` optimistic concurrency, all `/api/v1` module routes, `/api/v1/ws`, OpenAPI-to-TypeScript generation, and Express-to-FastAPI compatibility notes.
 
 ---
 
@@ -161,7 +161,7 @@ FastAPI endpoints bind query parameters via dedicated Pydantic v2 / `Annotated[.
 
 ## 4. `422` Validation Error Format
 
-FastAPI's default `RequestValidationError` returns `{"detail": [...]}`. AgriRent overrides this globally in `Backend/app/core/exceptions.py` so every validation failure returns the standard `ErrorResponse` envelope with HTTP `422 Unprocessable Entity`:
+FastAPI's default `RequestValidationError` returns `{"detail": [...]}`. AgriRent overrides this globally in `backend/app/core/exceptions.py` so every validation failure returns the standard `ErrorResponse` envelope with HTTP `422 Unprocessable Entity`:
 
 1. **Registered Exception Handlers:**
    - `@app.exception_handler(RequestValidationError)` — normalizes FastAPI query/path/header/body Pydantic v2 errors.
@@ -224,7 +224,7 @@ Twelve tables in `AgriRentDB` carry SQL Server `rowversion` (`timestamp`, 8 byte
 | `422 Unprocessable Entity` | Pydantic v2 schema or domain validation failure | `VALIDATION_ERROR` |
 | `429 Too Many Requests` | Rate limit exceeded (`Retry-After` header included) | `RATE_LIMIT_EXCEEDED` |
 | `500 Internal Server Error` | Unhandled server error (stack trace suppressed in prod) | `INTERNAL_ERROR` |
-| `502 Bad Gateway` | Upstream dependency failure (Razorpay, Gemini, OpenWeatherMap, S3) | `UPSTREAM_ERROR` |
+| `502 Bad Gateway` | Upstream dependency failure (`intelligence/` `:8001`, Razorpay, Gemini, OpenWeatherMap, S3) | `UPSTREAM_ERROR` |
 | `503 Service Unavailable` | SQL Server unavailable, pending migration (`EmailVerificationTokens`), or required integration unconfigured | `SERVICE_UNAVAILABLE`, `FEATURE_PENDING_SCHEMA_MIGRATION`, `INTEGRATION_UNCONFIGURED` |
 
 ---
@@ -233,7 +233,7 @@ Twelve tables in `AgriRentDB` carry SQL Server `rowversion` (`timestamp`, 8 byte
 
 Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**, **Owner** (`EquipmentOwner`), **Admin**, **Support**, **Webhook** (HMAC-verified).
 
-> **Router Organization:** All 15 core modules (`auth`, `users`, `equipment`, `categories`, `availability`, `bookings`, `payments`, `refunds`, `messaging`, `notifications`, `reviews`, `disputes`, `agriculture`, `intelligence`, `admin`) plus the three specialized intelligence-domain routers (`weather`, `assistant`, `voice`) and health/WebSocket routers are mounted under `/api/v1` in `Backend/app/api/v1/router.py`.
+> **Router Organization:** All 15 core modules (`auth`, `users`, `equipment`, `categories`, `availability`, `bookings`, `payments`, `refunds`, `messaging`, `notifications`, `reviews`, `disputes`, `agriculture`, `intelligence`, `admin`) plus the three specialized intelligence-domain routers (`weather`, `assistant`, `voice`) and health/WebSocket routers are mounted under `/api/v1` in `backend/app/api/v1/api.py`. Intelligence computation routes delegate internally via `httpx` to the standalone `intelligence/` FastAPI service (`:8001`).
 
 ### 7.1 `health` — `/api/v1/health`
 | Method | Path | Auth | Purpose |
@@ -379,9 +379,10 @@ Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**,
 ### 7.15 `intelligence` (plus `weather`, `assistant`, `voice`)
 | Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/intelligence/recommendations` | Public / Auth | Explainable 10-step equipment recommendation pipeline (availability-checked) |
-| `POST` | `/api/v1/intelligence/price-breakdown` | Public / Auth | Deterministic rental cost calculation from owner rate + duration + charges + tax |
-| `POST` | `/api/v1/intelligence/nl-search` | Public / Auth | LLM-assisted query -> Pydantic filter validation -> parameterized SQLAlchemy search |
+| `POST` | `/api/v1/intelligence/search` | Public / Auth | Frontend intelligent search endpoint; `backend/` delegates via `httpx` to `intelligence/` (`:8001` `POST /api/v1/search`) returning `interpretedQuery` + `recommendations` |
+| `POST` | `/api/v1/intelligence/recommendations` | Public / Auth | Explainable 10-step equipment recommendation pipeline (delegated to `intelligence/` `:8001` `POST /api/v1/recommend`) |
+| `POST` | `/api/v1/intelligence/price-breakdown` | Public / Auth | Deterministic rental cost calculation from owner rate + duration + charges + tax (`intelligence/` `POST /api/v1/pricing/estimate`) |
+| `POST` | `/api/v1/intelligence/nl-search` | Public / Auth | Structured/LLM-assisted query -> Pydantic filter validation (`intelligence/` `POST /api/v1/search/parse`) -> parameterized SQLAlchemy search |
 | `GET` | `/api/v1/intelligence/market-benchmark` | Public / Auth | Descriptive SQL-aggregated pricing stats by category/district (no ML prediction) |
 | `GET` | `/api/v1/weather/current` | Public / Auth | Server-side current weather (`lat`/`lon` or `districtId`) with `source` & `fetchedAt` |
 | `GET` | `/api/v1/weather/forecast` | Public / Auth | Short-term forecast with source attribution and timestamp |
@@ -393,6 +394,8 @@ Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**,
 | `POST` | `/api/v1/voice/stt` | Auth | Speech-to-text transcription for supported Indic/English audio |
 | `POST` | `/api/v1/voice/tts` | Auth | Text-to-speech synthesis returning audio stream/URL |
 | `POST` | `/api/v1/voice/turn` | Auth | End-to-end voice query -> intent/assistant -> localized speech response |
+
+> **Internal `intelligence/` Microservice Routes (`http://127.0.0.1:8001/api/v1`):** `GET /health`, `GET /health/db`, `POST /recommend`, `POST /search/parse`, `POST /search`, `POST /pricing/estimate`, and `GET /agriculture/context`. Not exposed directly to browsers; consumed internally by `backend/` via `httpx`.
 
 ### 7.16 `admin` — `/api/v1/admin`
 | Method | Path | Auth | Purpose |
@@ -412,7 +415,7 @@ Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**,
 
 ## 8. Native FastAPI WebSocket Contract (`/api/v1/ws`)
 
-The legacy Socket.IO server in `Backend/server.js` is replaced by a native Starlette/FastAPI WebSocket endpoint at `/api/v1/ws` using JSON frames validated by Pydantic v2 discriminated unions.
+The legacy Socket.IO server in `backend/server.js` is replaced by a native Starlette/FastAPI WebSocket endpoint at `/api/v1/ws` using JSON frames validated by Pydantic v2 discriminated unions.
 
 ### 8.1 Connection & Authentication Handshake
 
@@ -449,12 +452,12 @@ Because browser `WebSocket` constructors cannot attach arbitrary `Authorization`
 FastAPI derives OpenAPI 3.1.0 directly from router signatures, `response_model` declarations, `responses={...}` metadata, and Pydantic v2 schemas—eliminating separate manual Swagger specs:
 
 1. **Python Export Command (No Live DB Required):**
-   - `Backend/app/scripts/export_openapi.py` imports the FastAPI `app` object (skipping lifespan DB warmup) and writes deterministic OpenAPI JSON to `Backend/openapi.json` (or stdout).
+   - `backend/app/scripts/export_openapi.py` imports the FastAPI `app` object (skipping lifespan DB warmup) and writes deterministic OpenAPI JSON to `backend/openapi.json` (or stdout).
 2. **TypeScript Generation (`frontend/`):**
-   - Run `npx openapi-typescript ../Backend/openapi.json -o src/types/api.generated.ts` via an npm script (`npm run api:types`).
+   - Run `npx openapi-typescript ../backend/openapi.json -o src/types/api.generated.ts` via an npm script (`npm run api:types`).
    - Frontend `services/` hooks (`@tanstack/react-query` + typed `fetch` wrapper) import `paths` and `components["schemas"]` directly from `src/types/api.generated.ts`.
 3. **CI Drift Gate:**
-   - CI regenerates `openapi.json` from `Backend/app` and runs `openapi-typescript`, failing the build if `src/types/api.generated.ts` is out of sync with FastAPI Pydantic v2 models.
+   - CI regenerates `openapi.json` from `backend/app` and runs `openapi-typescript`, failing the build if `src/types/api.generated.ts` is out of sync with FastAPI Pydantic v2 models.
 4. **Production Exposure:**
    - `openapi_url`, `docs_url`, and `redoc_url` are set to `None` when `APP_ENV == "production"` unless explicitly enabled behind `Admin` auth.
 
@@ -462,11 +465,11 @@ FastAPI derives OpenAPI 3.1.0 directly from router signatures, `response_model` 
 
 ## 10. Express-to-FastAPI Compatibility Notes
 
-During progressive migration, the legacy Express server (`Backend/server.js`, port `5000`) continues serving `/api/*` while FastAPI (`Backend/app/main.py`, port `8000`) serves `/api/v1/*` behind the Vite dev proxy (`/api/v1` -> `:8000`, `/api` -> `:5000`). Once all modules reach parity, `/api/*` and Express are retired.
+During progressive migration, the legacy Express server (`backend/server.js`, port `5000`) continues serving `/api/*` while FastAPI (`backend/app/main.py`, port `8000`) serves `/api/v1/*` behind the Vite dev proxy (`/api/v1` -> `:8000`, `/api` -> `:5000`). Once all modules reach parity, `/api/*` and Express are retired.
 
 ### 10.1 Endpoint Mapping Table
 
-| Legacy Express Route (`Backend/routes/*.js`) | Target FastAPI `/api/v1` Route | Key Behavioral & Contract Changes |
+| Legacy Express Route (`backend/routes/*.js`) | Target FastAPI `/api/v1` Route | Key Behavioral & Contract Changes |
 | :--- | :--- | :--- |
 | `POST /api/auth/register` (`authRoutes.js`) | `POST /api/v1/auth/register` | Splits `name` into `firstName` + `lastName`; restricts self-signup to `Farmer`/`EquipmentOwner`; uses Argon2id (`pwdlib`); returns `201`. |
 | `POST /api/auth/login` (`authRoutes.js`) | `POST /api/v1/auth/login` | Returns 15-min JWT + `httpOnly` `agrirent_rt` cookie (replaces 7-day static JWT); enforces DB lockout (`IsLocked`/`LockoutEnd`). |
