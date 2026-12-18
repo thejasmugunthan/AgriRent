@@ -84,13 +84,13 @@ flowchart LR
 | Schema | Tables | Purpose & Key Entities |
 | :--- | :--- | :--- |
 | **`auth`** | `Users`, `Roles`, `UserRoles`, `RefreshTokens` *(+ pending `EmailVerificationTokens`, `PasswordResetTokens` via `docs/sql/add-auth-token-tables.sql`)* | Identity, bcrypt/argon2 password hashes, lockout state, RBAC roles (`Farmer`, `EquipmentOwner`, `Admin`, `Support`), token family rotation. |
-| **`core`** | `States` (36 seeded), `Districts` (233 seeded), `Addresses`, `AuditLogs`, `SystemSettings` | Geographic hierarchy, user/equipment addresses, immutable security/mutation audit trail, platform configuration. |
-| **`market`** | `EquipmentCategories` (17 seeded), `Equipment`, `EquipmentImages`, `EquipmentSpecifications`, `EquipmentAvailabilityBlocks`, `OwnerProfiles`, `OwnerDocuments` | Equipment catalog, primary-image filtered index (`UX_EquipmentImages_Primary`), specs, calendar blocks, KYC/owner verification. |
-| **`agri`** | `Crops` (17 seeded), `CropOperations` (138 seeded), `OperationEquipmentCategories` (341 seeded), `SeasonalRecommendations` *(or context mappings)* | Curated crop-operation-equipment taxonomy powering explainable equipment recommendations and KA/TN/KL seasonal guidance. |
-| **`booking`** | `Bookings`, `BookingStatusHistory`, `BookingCharges`, `BookingCancellations` | Rental lifecycle, itemized charges, cancellation records, and `UPDLOCK, HOLDLOCK` transactional booking conflict prevention. |
-| **`billing`** | `PaymentTransactions`, `PaymentWebhookEvents`, `Refunds`, `OwnerPayouts` | Razorpay order/payment tracking, webhook idempotency (`UX_PaymentTransactions_ProviderTransaction`), refunds, owner disbursements. |
-| **`communication`** | `Conversations`, `Messages`, `Notifications` | Real-time buyer/owner/support threads and multi-channel notification records. |
-| **`engagement`** | `Reviews`, `Disputes`, `DisputeEvidence`, `SavedEquipment` *(or favorites/reports)* | Verified renter reviews, structured dispute workflows, evidence attachments, and saved listings. |
+| **`core`** | `States` (36 seeded), `Districts` (233 seeded), `Addresses`, `AuditLogs` | Geographic hierarchy, user/equipment addresses, immutable security/mutation audit trail. |
+| **`market`** | `EquipmentCategories` (17 seeded), `Equipment`, `EquipmentImages`, `EquipmentAvailabilityBlocks`, `OwnerDocuments` | Equipment catalog, primary-image filtered index (`UX_EquipmentImages_Primary`), calendar blocks, KYC/owner verification documents. |
+| **`agri`** | `Crops` (17 seeded), `CropOperations` (138 seeded), `OperationEquipmentCategories` (341 seeded) | Curated crop-operation-equipment taxonomy powering explainable equipment recommendations and KA/TN/KL seasonal guidance. |
+| **`booking`** | `Bookings`, `BookingStatusHistory`, `BookingCharges` | Rental lifecycle, itemized charges, cancellation status/reason tracking, and `UPDLOCK, HOLDLOCK` transactional booking conflict prevention. |
+| **`billing`** | `PaymentOrders`, `PaymentTransactions`, `PaymentWebhookEvents`, `Refunds` | Razorpay order/payment tracking, webhook idempotency (`UX_PaymentTransactions_ProviderTransaction`), and refund records. |
+| **`communication`** | `Conversations`, `ConversationParticipants`, `Messages`, `Notifications` | Real-time buyer/owner/support threads, participant membership, and multi-channel notification records. |
+| **`engagement`** | `Reviews`, `Disputes`, `SavedEquipment` | Verified renter reviews, structured dispute workflows, and saved equipment listings. |
 
 > [!IMPORTANT]
 > Exact column names, data types, constraints, and `rowversion` concurrency rules for all 30 tables are verified directly against `sys.*` catalogs in [`docs/database-schema-reference.md`](file:///docs/database-schema-reference.md) and [`docs/database-integration.md`](file:///docs/database-integration.md).
@@ -130,28 +130,28 @@ backend/
 | # | Module | Primary Schemas | Responsibilities |
 | :--- | :--- | :--- | :--- |
 | 1 | `auth` | `auth` | Registration, login, JWT access tokens, refresh token rotation (`TokenFamilyId`), lockout, email verification & password reset. |
-| 2 | `users` | `auth`, `core` | Current user profile, saved addresses (`core.Addresses`), owner onboarding/KYC documents (`market.OwnerProfiles`, `market.OwnerDocuments`). |
-| 3 | `equipment` | `market`, `core` | CRUD for equipment listings, specifications, images (S3/local), public search & filtering, owner ownership checks. |
+| 2 | `users` | `auth`, `core`, `market` | Current user profile, saved addresses (`core.Addresses`), owner onboarding/KYC documents (`market.OwnerDocuments`). |
+| 3 | `equipment` | `market`, `core` | CRUD for equipment listings, images (`market.EquipmentImages` via S3/local), public search & filtering, owner ownership checks. |
 | 4 | `categories` | `market` | Read/admin management of the 17 `market.EquipmentCategories` and category metadata. |
 | 5 | `availability` | `market`, `booking` | Owner maintenance/unavailable blocks (`market.EquipmentAvailabilityBlocks`) and calendar conflict checks. |
-| 6 | `bookings` | `booking`, `market` | Booking quote, transactional creation (`UPDLOCK, HOLDLOCK`), status state machine, history, cancellations. |
-| 7 | `payments` | `billing`, `booking` | Razorpay order creation, client payment verification, HMAC webhook ingestion (`billing.PaymentWebhookEvents`), payouts. |
+| 6 | `bookings` | `booking`, `market` | Booking quote, transactional creation (`UPDLOCK, HOLDLOCK`), status state machine (`BookingStatusHistory`), cancellations. |
+| 7 | `payments` | `billing`, `booking` | Razorpay order creation (`billing.PaymentOrders`), payment verification (`billing.PaymentTransactions`), HMAC webhook ingestion (`billing.PaymentWebhookEvents`). |
 | 8 | `refunds` | `billing`, `booking` | Cancellation/dispute refund calculation, initiation, status tracking (`billing.Refunds`). |
 | 9 | `intelligence` | `agri`, `market`, `booking` | 10-step explainable equipment recommendation engine and deterministic rental price breakdown service. |
 | 10 | `agriculture` | `agri`, `core` | Crops (17), crop operations (138), category mappings (341), and KA/TN/KL regional seasonal context. |
 | 11 | `weather` | `core` | Server-side OpenWeatherMap integration, pincode/district weather & forecast caching, agricultural scheduling advisories. |
 | 12 | `assistant` | `agri`, `market`, `booking` | Server-side Google Gemini tool-calling assistant with strict Zod tool validation and factual/contextual grounding. |
 | 13 | `voice` | `agri`, `market` | Multilingual STT -> intent -> response -> TTS pipeline supporting `kn`, `ta`, `ml`, `en` (with optional FastAPI bridge if offline STT/TTS is needed). |
-| 14 | `messaging` | `communication` | Participant-authorized conversation threads (`Conversations`, `Messages`) + Socket.IO real-time delivery. |
-| 15 | `notifications` | `communication` | Persistent in-app notifications, read/unread state, and Socket.IO push events. |
+| 14 | `messaging` | `communication` | Participant-authorized conversation threads (`Conversations`, `ConversationParticipants`, `Messages`) + Socket.IO real-time delivery. |
+| 15 | `notifications` | `communication` | Persistent in-app notifications (`communication.Notifications`), read/unread state, and Socket.IO push events. |
 | 16 | `reviews` | `engagement`, `booking` | Verified post-booking equipment & owner ratings/reviews (`engagement.Reviews`). |
-| 17 | `disputes` | `engagement`, `booking` | Dispute filing, evidence upload, admin/support investigation, and resolution (`engagement.Disputes`). |
-| 18 | `admin` | All schemas | User/owner verification, listing moderation, platform analytics, `core.SystemSettings`, and `core.AuditLogs` viewer. |
+| 17 | `disputes` | `engagement`, `booking` | Dispute filing, evidence handling, admin/support investigation, and resolution (`engagement.Disputes`). |
+| 18 | `admin` | All schemas | User/owner verification, listing moderation, platform analytics, reference taxonomy management, and `core.AuditLogs` viewer. |
 
 ### 5.3 Real-Time Socket.IO Architecture
 
 - **Handshake Authentication**: Clients pass the JWT access token in `socket.handshake.auth.token`; unauthenticated connections are rejected before joining any namespace or room.
-- **Room Authorization**: Joining `conversation:<conversationId>` verifies membership in `communication.Conversations` against `req.user.userId` (or `Admin`/`Support` role). Joining `user:<userId>` delivers personal `notification:new` and booking status events.
+- **Room Authorization**: Joining `conversation:<conversationId>` verifies membership in `communication.ConversationParticipants` against `req.user.userId` (or `Admin`/`Support` role). Joining `user:<userId>` delivers personal `notification:new` and booking status events.
 - **Persistence First**: Messages are validated with Zod and persisted to `communication.Messages` before being emitted to room subscribers.
 
 ---
