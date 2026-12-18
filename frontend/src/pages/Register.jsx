@@ -5,6 +5,11 @@ import api from '../api';
 
 export default function Register() {
   const navigate = useNavigate();
+  const initialRole =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("role") === "owner"
+      ? "owner"
+      : "renter";
 
   const [formData, setFormData] = useState({
     name: "",
@@ -13,7 +18,7 @@ export default function Register() {
     address: "",
     password: "",
     confirmPassword: "",
-    role: "renter",
+    role: initialRole,
     photo: null,
   });
 
