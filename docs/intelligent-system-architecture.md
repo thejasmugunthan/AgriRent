@@ -288,7 +288,7 @@ Every agricultural context response must include a mandatory `limitations` and `
 ### 5.1 Replacing Client-Side `weatherApi.js`
 
 `frontend/src/api/weatherApi.js` currently calls OpenWeatherMap directly from the browser using `REACT_APP_OPENWEATHER_KEY` and returns silent fake weather (`28°C`, `Clear`) on failure. Under the approved architecture:
-- All weather calls move to the Express backend (`GET /api/v1/weather/current` and `GET /api/v1/weather/forecast` / `GET /api/v1/weather/advisory`).
+- All weather calls move to the Express backend (`GET /api/v1/weather/current`, `GET /api/v1/weather/forecast`, and `GET /api/v1/weather/advisory`).
 - `OPENWEATHER_API_KEY` is stored exclusively in server environment variables.
 - Location coordinates are resolved server-side from `core.Addresses` (`Latitude`, `Longitude`), `core.Districts` centroid lookup, or OpenWeatherMap Geocoding API (cached in memory/Redis with TTL, e.g., 24h for static postal-code centroids, 15–30 minutes for live weather observations, 60 minutes for 5-day/3-hour forecasts).
 
@@ -377,7 +377,7 @@ const NlSearchFiltersSchema = z.object({
 
 ### 7.1 Server-Side Orchestration Flow
 
-**Endpoint:** `POST /api/v1/assistant/chat` (and `GET /api/v1/assistant/sessions/:sessionId`)
+**Endpoints:** `POST /api/v1/assistant/chat`, `GET /api/v1/assistant/sessions/:sessionId`, and `DELETE /api/v1/assistant/sessions/:sessionId`
 
 The assistant uses **server-side Google Gemini function/tool calling** where Gemini acts purely as a natural-language orchestrator over verified TypeScript domain services:
 
@@ -424,7 +424,7 @@ Target farmer languages: **Kannada (`kn-IN`)**, **Tamil (`ta-IN`)**, **Malayalam
 ```
 Farmer Speech (Browser Mic / Mobile Audio)
   │
-  ▼ [1] Audio Capture & Upload (POST /api/v1/voice/interact or Web Speech client transcript)
+  ▼ [1] Audio Capture & Upload (POST /api/v1/voice/turn or /stt, or Web Speech client transcript)
   │     Status: UPLOADED -> VALIDATING (MIME: audio/webm, audio/ogg, audio/wav, max 10MB / 60s)
   ▼ [2] Speech-to-Text (STT) Adapter
   │     Status: TRANSCRIBING -> TRANSCRIBED (returns transcript + language + provider status)
@@ -465,6 +465,6 @@ All intelligence capabilities are mounted under the versioned Express REST API (
 | :--- | :--- | :--- |
 | `intelligence` | `POST /api/v1/intelligence/recommendations`<br>`POST /api/v1/intelligence/price-breakdown`<br>`POST /api/v1/intelligence/nl-search`<br>`GET /api/v1/intelligence/market-benchmark` | 10-step explainable recommendations, deterministic price calculator, Gemini NL filter extraction + Prisma search, descriptive market stats |
 | `agriculture` | `GET /api/v1/agriculture/crops`<br>`GET /api/v1/agriculture/crops/:cropId/operations`<br>`GET /api/v1/agriculture/regions/:stateCode/context` | `agri.*` reference lookups + KA/TN/KL seasonal & mechanization context with explicit limitation disclosures |
-| `weather` | `GET /api/v1/weather/current`<br>`GET /api/v1/weather/advisory` | Server-side OpenWeatherMap integration, caching, source/timestamp attribution, rule-based scheduling warnings |
-| `assistant` | `POST /api/v1/assistant/chat`<br>`GET /api/v1/assistant/sessions/:sessionId` | Server-side Gemini tool-calling assistant with RBAC, Zod tool validation, and provenance separation |
-| `voice` | `POST /api/v1/voice/transcribe`<br>`POST /api/v1/voice/interact`<br>`POST /api/v1/voice/synthesize`<br>`GET /api/v1/voice/capabilities` | `kn`/`ta`/`ml`/`en` STT/TTS adapter orchestration, honest status tracking, capability reporting for Web Speech vs. cloud/bridge |
+| `weather` | `GET /api/v1/weather/current`<br>`GET /api/v1/weather/forecast`<br>`GET /api/v1/weather/advisory` | Server-side OpenWeatherMap integration, caching, source/timestamp attribution, rule-based scheduling warnings |
+| `assistant` | `POST /api/v1/assistant/chat`<br>`GET /api/v1/assistant/sessions/:sessionId`<br>`DELETE /api/v1/assistant/sessions/:sessionId` | Server-side Gemini tool-calling assistant with RBAC, Zod tool validation, session read/reset, and provenance separation |
+| `voice` | `GET /api/v1/voice/languages`<br>`POST /api/v1/voice/stt`<br>`POST /api/v1/voice/tts`<br>`POST /api/v1/voice/turn` | `kn`/`ta`/`ml`/`en` language capability discovery, STT/TTS adapter orchestration, full voice turn pipeline, and honest status tracking |
