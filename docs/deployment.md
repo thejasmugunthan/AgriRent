@@ -1,29 +1,29 @@
 # AgriRent Deployment, Containers, CI/CD & AWS Architecture
 
 > **Status:** Target Containerization & Cloud Readiness Specification  
-> **Runtime Stack:** Python 3.12 + FastAPI (`Backend/app/`), SQLAlchemy 2.x + `pyodbc` (`ODBC Driver 18 for SQL Server`), Vite + React 19 + TypeScript (`frontend/`)  
+> **Runtime Stack:** Three-folder topology — `backend/` (Python FastAPI `:8000` + `backend/.venv`), `intelligence/` (dedicated Python FastAPI `:8001` + `intelligence/.venv`), SQLAlchemy 2.x + `pyodbc` (`ODBC Driver 18 for SQL Server`), and `frontend/` (Vite + React 19 + TypeScript)  
 > **Provisioning Policy:** **No live AWS resources** (ECS/EC2, S3 buckets, RDS for SQL Server, Secrets Manager entries) may be provisioned until explicit user authorization and production credentials are provided.
 
 ---
 
 ## 1. Local Development vs. Containerized Topologies
 
-| Environment | Backend Runtime | Frontend Runtime | SQL Server (`AgriRentDB`) | External Adapters |
-| :--- | :--- | :--- | :--- | :--- |
-| **Windows Host Dev (Primary)** | Native `Backend/.venv` (`uvicorn app.main:app --port 8000 --reload`) | Vite dev server (`npm run dev` on `:3000`, proxying `/api/v1` -> `:8000`) | Local `THEJAS\SQLEXPRESS` via Windows Auth (`Trusted_Connection=yes`) | Local FS storage, Razorpay mock, `UNCONFIGURED` / mocked Weather, Gemini, Voice |
-| **Docker Compose (CI / Linux Parity)** | `Backend/Dockerfile` (`:8000`) | `frontend/Dockerfile` (Nginx `:80` / `:3000`) | Containerized SQL Server (`mssql/server:2022-latest` for schema parity/tests) or SQL login to host | Adapter stubs or test env vars |
-| **AWS Production (Target)** | ECS Fargate (or EC2 ASG) behind ALB | S3 + CloudFront CDN | Amazon RDS for SQL Server (Multi-AZ, private subnet, TLS) | AWS S3, Razorpay Live, OpenWeatherMap, Google Gemini, Cloud STT/TTS |
+| Environment | Backend Runtime (`backend/`) | Intelligence Runtime (`intelligence/`) | Frontend Runtime (`frontend/`) | SQL Server (`AgriRentDB`) | External Adapters |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Windows Host Dev (Primary)** | Native `backend/.venv` (`uvicorn app.main:app --port 8000 --reload`) | Native `intelligence/.venv` (`uvicorn app.main:app --port 8001 --reload`) | Vite dev server (`npm run dev` on `:3000`, proxying `/api/v1` -> `:8000`) | Local `THEJAS\SQLEXPRESS` via Windows Auth (`Trusted_Connection=yes`) | Local FS storage, Razorpay mock, `UNCONFIGURED` / mocked Weather, Gemini, Voice |
+| **Docker Compose (CI / Linux Parity)** | `backend/Dockerfile` (`:8000`) | `intelligence/Dockerfile` (`:8001`) | `frontend/Dockerfile` (Nginx `:80` / `:3000`) | Containerized SQL Server (`mssql/server:2022-latest` for schema parity/tests) or SQL login to host | Adapter stubs or test env vars |
+| **AWS Production (Target)** | ECS Fargate (or EC2 ASG) behind ALB | ECS Fargate internal service (`:8001`, called by `backend/` via `httpx`) | S3 + CloudFront CDN | Amazon RDS for SQL Server (Multi-AZ, private subnet, TLS) | AWS S3, Razorpay Live, OpenWeatherMap, Google Gemini, Cloud STT/TTS |
 
-> **Windows Auth Container Note:** Linux Docker containers cannot use Windows SSPI/NTLM (`Trusted_Connection=yes`) against `THEJAS\SQLEXPRESS` without Kerberos configuration. For Windows host development with Windows Auth, run FastAPI natively from `Backend/.venv`; use `docker-compose.yml` with SQL authentication (`DB_USER`/`DB_PASSWORD`) for container parity testing and CI.
+> **Windows Auth Container Note:** Linux Docker containers cannot use Windows SSPI/NTLM (`Trusted_Connection=yes`) against `THEJAS\SQLEXPRESS` without Kerberos configuration. For Windows host development with Windows Auth, run both `backend/` (`:8000`) and `intelligence/` (`:8001`) natively from `backend/.venv` and `intelligence/.venv`; use `docker-compose.yml` with SQL authentication (`DB_USER`/`DB_PASSWORD`) for container parity testing and CI.
 
 ---
 
-## 2. Backend `Dockerfile` (`Backend/Dockerfile`)
+## 2. Backend & Intelligence `Dockerfile`s (`backend/Dockerfile`, `intelligence/Dockerfile`)
 
-Python 3.12 slim image installing Microsoft **ODBC Driver 18 for SQL Server** (`msodbcsql18` + `unixodbc`) for `pyodbc`, running as non-root `appuser`:
+Python 3.11+ slim images installing Microsoft **ODBC Driver 18 for SQL Server** (`msodbcsql18` + `unixodbc`) for `pyodbc`:
 
 ```dockerfile
-# Backend/Dockerfile
+# backend/Dockerfile (intelligence/Dockerfile follows the same pattern exposing 8001)
 FROM python:3.12-slim-bookworm AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -122,22 +122,48 @@ Key `nginx.conf` directives:
 services:
   backend:
     build:
-      context: ./Backend
+      context: ./backend
       dockerfile: Dockerfile
     env_file:
-      - ./Backend/.env
+      - ./backend/.env
+    environment:
+      APP_ENV: development
+      DB_SERVER: sqlserver,1433
+      DB_NAME: AgriRentDB
+      DB_TRUSTED_CONNECTION: "false"
+      INTELLIGENCE_SERVICE_URL: http://intelligence:8001
+    ports:
+      - "8000:8000"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      intelligence:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/db"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  intelligence:
+    build:
+      context: ./intelligence
+      dockerfile: Dockerfile
+    env_file:
+      - ./intelligence/.env
     environment:
       APP_ENV: development
       DB_SERVER: sqlserver,1433
       DB_NAME: AgriRentDB
       DB_TRUSTED_CONNECTION: "false"
     ports:
-      - "8000:8000"
+      - "8001:8001"
     depends_on:
       sqlserver:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/db"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/api/v1/health/db"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -205,6 +231,9 @@ JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=15
 REFRESH_TOKEN_EXPIRE_DAYS=30
 COOKIE_SECURE=false                  # true in staging/production HTTPS
+
+# Internal Microservice Routing (backend/ -> intelligence/)
+INTELLIGENCE_SERVICE_URL=http://127.0.0.1:8001
 
 # Pricing Configuration (Module 2)
 PRICING_SERVICE_FEE_BPS=0
@@ -293,15 +322,29 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: Backend
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
           cache: "pip"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: pytest tests/unit tests/api -v
+
+  intelligence-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: intelligence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest tests -v
 
   frontend-test:
     runs-on: ubuntu-latest
@@ -322,10 +365,11 @@ jobs:
 
   docker-build-check:
     runs-on: ubuntu-latest
-    needs: [backend-test, frontend-test]
+    needs: [backend-test, intelligence-test, frontend-test]
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f Backend/Dockerfile Backend
+      - run: docker build -f backend/Dockerfile backend
+      - run: docker build -f intelligence/Dockerfile intelligence
       - run: docker build -f frontend/Dockerfile frontend
 ```
 
@@ -350,7 +394,8 @@ flowchart TB
 
     subgraph VPC["AWS VPC (ap-south-1)"]
         subgraph PrivateApp["Private App Subnets"]
-            ECS["ECS Fargate Service (or EC2 ASG)<br/>FastAPI + Uvicorn (Backend/Dockerfile)<br/>Health: /api/v1/health & /api/v1/health/db"]
+            ECS["ECS Fargate Service: backend/ (:8000)<br/>FastAPI + Uvicorn (backend/Dockerfile)<br/>Health: /api/v1/health & /api/v1/health/db"]
+            ECSIntel["ECS Fargate Internal Service: intelligence/ (:8001)<br/>FastAPI + Uvicorn (intelligence/Dockerfile)<br/>Read-Only AgriRentDB + Engines"]
         end
         subgraph PrivateDB["Private DB Subnets"]
             RDS[("Amazon RDS for SQL Server<br/>Multi-AZ | AgriRentDB (30 Tables)<br/>TLS Enforced")]
@@ -363,7 +408,9 @@ flowchart TB
     ExtAPIs["External APIs<br/>Razorpay | OpenWeatherMap | Gemini | Voice"]
 
     ALB --> ECS
-    ECS -->|"SQLAlchemy 2.x + pyodbc"| RDS
+    ECS -->|"httpx (:8001)"| ECSIntel
+    ECS -->|"SQLAlchemy 2.x + pyodbc (R/W)"| RDS
+    ECSIntel -->|"SQLAlchemy 2.x + pyodbc (Read-Only)"| RDS
     ECS --> Secrets
     ECS --> Logs
     ECS -->|"Presigned PUT/GET"| S3Media
@@ -372,7 +419,7 @@ flowchart TB
 
 ### 8.1 AWS Component Responsibilities
 
-1. **Compute (ECS Fargate preferred over EC2):** Runs `Backend/Dockerfile` in private subnets across 2+ AZs with auto-scaling on CPU/request count and ALB health checks targeting `/api/v1/health` (and deployment smoke verification on `/api/v1/health/db`).
+1. **Compute (ECS Fargate preferred over EC2):** Runs `backend/Dockerfile` (`:8000`) and internal `intelligence/Dockerfile` (`:8001`) in private subnets across 2+ AZs with auto-scaling on CPU/request count and ALB health checks targeting `/api/v1/health` (and deployment smoke verification on `/api/v1/health/db`).
 2. **Database (Amazon RDS for SQL Server):** Deployed in isolated private DB subnets (zero public internet access), Multi-AZ standby, automated encrypted snapshots, TLS enforced, and a least-privilege SQL Server service account (`SELECT`/`INSERT`/`UPDATE`/`DELETE` on the 8 `AgriRentDB` schemas without `sysadmin`). Existing `AgriRentDB` schema is restored/imported cleanly—never via `Base.metadata.create_all()`.
 3. **Object Storage (Amazon S3):**
    - **Media/KYC Bucket:** Private (`Block Public Access` enabled), SSE-S3/KMS encryption, accessed via short-lived presigned PUT/GET URLs generated by FastAPI `StorageAdapter` (matching `market.EquipmentImages.StorageKey` and `market.OwnerDocuments`).

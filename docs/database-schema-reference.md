@@ -1397,21 +1397,21 @@ Only 7 reference tables contain pre-seeded rows; all 23 transactional, user, and
 
 ## 5. SQLAlchemy 2.x Model-to-Table Mapping
 
-The FastAPI backend (`Backend/app/`) maps all **30 live `AgriRentDB` tables** using **SQLAlchemy 2.x** (`sqlalchemy>=2.0.36` + `pyodbc>=5.3.0` inside `Backend/.venv`). Live connectivity to `THEJAS\SQLEXPRESS` / `AgriRentDB` via `ODBC Driver 18 for SQL Server` was verified (`('AgriRentDB', 30)`), and targeting `sqlalchemy>=2.0.36` avoids the `SAWarning: Unrecognized server version info '17.0.1000.7'` emitted by `SQLAlchemy 2.0.29` on SQL Server 2025.
+The FastAPI backend (`backend/app/`) maps all **30 live `AgriRentDB` tables** using **SQLAlchemy 2.x** (`sqlalchemy>=2.0.36` + `pyodbc>=5.3.0` inside `backend/.venv`). The dedicated `intelligence/` FastAPI microservice (`intelligence/app/`, port `8001`, `intelligence/.venv`) also reads `AgriRentDB` **read-only** via SQLAlchemy 2.x + `pyodbc` across `agri.*`, `market.*`, `booking.Bookings`, `core.{States,Districts,Addresses}`, and `engagement.Reviews`. Live connectivity to `THEJAS\SQLEXPRESS` / `AgriRentDB` via `ODBC Driver 18 for SQL Server` was verified (`('AgriRentDB', 30)`), and targeting `sqlalchemy>=2.0.36` avoids the `SAWarning: Unrecognized server version info '17.0.1000.7'` emitted by `SQLAlchemy 2.0.29` on SQL Server 2025.
 
 > [!IMPORTANT]
-> - **Target Model Layout (Phase 2):** `Backend/app/models/*.py` defines explicit declarative mappings (`__tablename__` + `__table_args__ = {"schema": "<schema>"}`) against the immutable `AgriRentDB` tables—never call `Base.metadata.create_all()` or alter database DDL from ORM models.
+> - **Target Model Layout (Phase 2):** `backend/app/models/*.py` defines explicit declarative mappings (`__tablename__` + `__table_args__ = {"schema": "<schema>"}`) against the immutable `AgriRentDB` tables—never call `Base.metadata.create_all()` or alter database DDL from ORM models.
 > - **Pending Auth Token Tables:** `auth.EmailVerificationTokens` and `auth.PasswordResetTokens` do **not** exist in the 30 live tables and remain documented in [`docs/sql/add-auth-token-tables.sql`](./sql/add-auth-token-tables.sql) pending user approval; do not register active runtime ORM classes for them until the SQL script is executed.
 
-### Package Structure (`Backend/app/models/`)
+### Package Structure (`backend/app/models/`)
 
-- `Backend/app/models/base.py`: Shared `Base(DeclarativeBase)` and SQL Server type/convention helpers.
-- `Backend/app/models/__init__.py`: Re-exports all 30 ORM model classes for repository imports and Alembic/metadata inspection (read-only).
+- `backend/app/core/database.py`: Shared `Base(DeclarativeBase)` and SQLAlchemy engine/session factory.
+- `backend/app/models/__init__.py`: Re-exports all 30 ORM model classes for repository imports and metadata inspection (read-only).
 - One module per SQL Server schema: `agri.py`, `auth.py`, `billing.py`, `booking.py`, `communication.py`, `core.py`, `engagement.py`, `market.py`.
 
 ### Complete 30-Table Mapping
 
-| Module (`Backend/app/models/...`) | SQLAlchemy Model Class | Exact SQL Server Table | Surrogate PK (`bigint IDENTITY`) | `RowVersion` (`TIMESTAMP`) | Key Constraints / Notes |
+| Module (`backend/app/models/...`) | SQLAlchemy Model Class | Exact SQL Server Table | Surrogate PK (`bigint IDENTITY`) | `RowVersion` (`TIMESTAMP`) | Key Constraints / Notes |
 |---|---|---|---|---|---|
 | `agri.py` | `Crop` | `[agri].[Crops]` | `CropId` | No | `UQ_Crops_CropName`, 17 seeded rows |
 | `agri.py` | `CropOperation` | `[agri].[CropOperations]` | `CropOperationId` | No | `UQ_CropOperations_Code`, 138 seeded rows |

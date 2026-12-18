@@ -1,9 +1,9 @@
 # AgriRent Intelligent System Architecture (FastAPI + SQLAlchemy 2.x)
 
 > **Status:** Target Implementation Specification  
-> **Backend Stack:** Python 3.12 + FastAPI (`Backend/app/`), Pydantic v2, SQLAlchemy 2.x + `pyodbc` on `AgriRentDB` (30 tables across 8 schemas), `httpx` (async external adapters)  
+> **Service Topology:** Dedicated **`intelligence/`** FastAPI microservice (`:8001`, `intelligence/.venv`) reading `AgriRentDB` **read-only** via SQLAlchemy 2.x + `pyodbc`, invoked internally by **`backend/`** (`:8000`, `backend/.venv`) over `httpx`  
 > **External Integrations:** OpenWeatherMap API (server-side), Google Gemini API (server-side structured JSON & tool calling), Multilingual Voice STT/TTS adapters (`kn`, `ta`, `ml`, `en`)  
-> **Retired Legacy Artifacts:** `agrirent_ml/`, `frontend/back/`, `Backend/controllers/priceController.js`, `Backend/models/Prediction.js`, `frontend/src/api/cropLogic.js`, `frontend/src/api/weatherApi.js`
+> **Retired Legacy Artifacts:** `agrirent_ml/`, `frontend/back/`, `backend/controllers/priceController.js`, `backend/models/Prediction.js`, `frontend/src/api/cropLogic.js`, `frontend/src/api/weatherApi.js`
 
 ---
 
@@ -20,50 +20,54 @@
 
 ### 1.2 Retirement of Legacy ML & Prototype Scripts
 
-The following legacy files are retired and replaced by the 7 FastAPI intelligence modules inside `Backend/app/`:
+The following legacy files are retired and replaced by the dedicated **`intelligence/`** FastAPI service (`:8001`) and `backend/` gateway/adapter modules (`:8000`):
 
-| Legacy Artifact | Observed Prototype Behavior | Replacement in `Backend/app/` |
+| Legacy Artifact | Observed Prototype Behavior | Replacement in `intelligence/` & `backend/` |
 | :--- | :--- | :--- |
-| `agrirent_ml/api.py`, `train_price_model.py`, `train_demand_model.py`, `services/*`, `ml/*.joblib`, `retrain/*` | Hardcoded multipliers (`base = 450`, `demand = 1.25`) with fabricated `"High"`/`"Medium"`/`"Low"` confidence labels and Random Forest models trained on synthetic features (`water_scarcity_index`, `road_quality_index`). | **Module 2** (`intelligence` deterministic pricing service) & **Module 1** (`intelligence` 10-step explainable recommender). |
-| `frontend/back/` (`api.py`, `predict.py`, `smart_predict.py`, `train.py`, `seasonal_demand.py`, `demand_stats.py`, `pincode.py`, `weather.py`, `data/rentals_raw_150k*.csv`) | Duplicate FastAPI service referencing missing `.pkl` models (`xgb.pkl`, `lgbm.pkl`, `cat.pkl`) trained on 150k synthetic rows, unverified `dailyfuelpriceindia.com` scraping, and hardcoded weather/machine defaults. | Retired completely; replaced by **Modules 1–4** backed by `AgriRentDB` and attributed OpenWeatherMap calls. |
-| `Backend/controllers/priceController.js`, `Backend/models/Prediction.js` | Legacy Express + Mongoose controller forwarding requests to `ML_SERVICE_URL` (`127.0.0.1:5001/predict`) with `marketTrend` overrides. | Retired with Express parity migration; replaced by **Module 2** deterministic cost breakdown. |
-| `frontend/src/api/cropLogic.js` | Hardcodes 6 generic crops and static `demandMultiplier` values (`0.95`–`1.20`) in browser JavaScript. | Replaced by **Modules 1 & 3** querying `agri.Crops`, `agri.CropOperations`, `agri.OperationEquipmentCategories`. |
-| `frontend/src/api/weatherApi.js` | Calls OpenWeatherMap from the browser with `REACT_APP_OPENWEATHER_KEY` and silently returns fake `28°C / Clear` weather on error. | Replaced by **Module 4** server-side OpenWeatherMap adapter with source/timestamp attribution. |
+| `agrirent_ml/api.py`, `train_price_model.py`, `train_demand_model.py`, `services/*`, `ml/*.joblib`, `retrain/*` | Hardcoded multipliers (`base = 450`, `demand = 1.25`) with fabricated `"High"`/`"Medium"`/`"Low"` confidence labels and Random Forest models trained on synthetic features (`water_scarcity_index`, `road_quality_index`). | **`intelligence/`** (`:8001`): `engines/pricing.py` (deterministic pricing) & `engines/recommendation.py` (10-step explainable recommender). |
+| `frontend/back/` (`api.py`, `predict.py`, `smart_predict.py`, `train.py`, `seasonal_demand.py`, `demand_stats.py`, `pincode.py`, `weather.py`, `data/rentals_raw_150k*.csv`) | Duplicate FastAPI service referencing missing `.pkl` models (`xgb.pkl`, `lgbm.pkl`, `cat.pkl`) trained on 150k synthetic rows, unverified `dailyfuelpriceindia.com` scraping, and hardcoded weather/machine defaults. | Retired completely; replaced by **`intelligence/`** engines backed by read-only `AgriRentDB` and server-side OpenWeatherMap calls in `backend/`. |
+| `backend/controllers/priceController.js`, `backend/models/Prediction.js` | Legacy Express + Mongoose controller forwarding requests to `ML_SERVICE_URL` (`127.0.0.1:5001/predict`) with `marketTrend` overrides. | Retired with Express parity migration; replaced by `intelligence/app/engines/pricing.py` deterministic cost breakdown. |
+| `frontend/src/api/cropLogic.js` | Hardcodes 6 generic crops and static `demandMultiplier` values (`0.95`–`1.20`) in browser JavaScript. | Replaced by `intelligence/app/engines/agri_context.py` & `recommendation.py` querying `agri.Crops`, `agri.CropOperations`, `agri.OperationEquipmentCategories`. |
+| `frontend/src/api/weatherApi.js` | Calls OpenWeatherMap from the browser with `REACT_APP_OPENWEATHER_KEY` and silently returns fake `28°C / Clear` weather on error. | Replaced by **Module 4** server-side OpenWeatherMap adapter in `backend/` with source/timestamp attribution. |
 
-### 1.3 FastAPI Module & Adapter Layout
+### 1.3 Three-Folder Intelligence Service & Gateway Layout
 
 ```text
-Backend/app/
+intelligence/                       # Dedicated FastAPI intelligence microservice (:8001, intelligence/.venv)
+├── app/
+│   ├── main.py                     # FastAPI app (:8001), /api/v1 router, X-Request-Id middleware
+│   ├── core/
+│   │   ├── config.py               # pydantic-settings (read-only AgriRentDB ODBC, pricing bps)
+│   │   ├── database.py             # SQLAlchemy 2.x + pyodbc read-only engine & session
+│   │   ├── exceptions.py           # Normalized validation & error responses
+│   │   └── logging.py              # Structured JSON logging
+│   ├── engines/
+│   │   ├── nl_parser.py            # Deterministic + structured NL query -> ParsedSearchFilters
+│   │   ├── pricing.py              # Pure Decimal rental cost breakdown (shared formula)
+│   │   ├── agri_context.py         # KA/TN/KL regional context & uncertainty disclosures
+│   │   └── recommendation.py       # 10-step explainable recommender querying live AgriRentDB
+│   └── api/v1/endpoints/
+│       ├── health.py               # GET /api/v1/health & GET /api/v1/health/db
+│       ├── recommend.py            # POST /api/v1/recommend
+│       ├── search.py               # POST /api/v1/search/parse & POST /api/v1/search
+│       ├── pricing.py              # POST /api/v1/pricing/estimate
+│       └── agriculture.py          # GET /api/v1/agriculture/context
+└── tests/                          # test_health.py & test_engines.py
+
+backend/app/                        # Core FastAPI gateway (:8000, backend/.venv) calling intelligence/ via httpx
 ├── core/
-│   ├── config.py                   # pydantic-settings (tax/fee config, API keys, timeouts)
-│   └── pricing.py                  # Pure Decimal rental cost calculator (shared by quote & booking)
+│   ├── config.py                   # pydantic-settings (INTELLIGENCE_SERVICE_URL=http://127.0.0.1:8001, API keys)
+│   └── pricing.py                  # Shared Decimal rental cost helper for bookings parity
 ├── adapters/
 │   ├── weather.py                  # WeatherAdapter Protocol (OpenWeatherMap + Unconfigured fallback)
 │   ├── llm.py                      # LlmAdapter Protocol (Google Gemini + Deterministic fallback)
-│   └── voice.py                    # VoiceAdapter Protocol (Sarvam/Google Cloud STT/TTS + Unconfigured/WebSpeech metadata)
+│   └── voice.py                    # VoiceAdapter Protocol (Sarvam/Google Cloud STT/TTS + fallback metadata)
 ├── modules/
-│   ├── intelligence/               # Module 1 (Recommendations), Module 2 (Cost & Benchmark), Module 5 (NL Search)
-│   │   ├── router.py
-│   │   ├── schemas.py
-│   │   └── service.py
-│   ├── agriculture/                # Module 3 (KA/TN/KL Regional Context & agri.* queries)
-│   │   ├── router.py
-│   │   ├── schemas.py
-│   │   ├── regional_registry.py
-│   │   └── service.py
+│   ├── intelligence/               # /api/v1/intelligence/{search,recommendations,price-breakdown,nl-search} -> httpx(:8001)
+│   ├── agriculture/                # /api/v1/agriculture/* -> agri.* & intelligence/ context
 │   ├── weather/                    # Module 4 (Weather Telemetry & Rule-Based Scheduling Advisory)
-│   │   ├── router.py
-│   │   ├── schemas.py
-│   │   └── service.py
 │   ├── assistant/                  # Module 6 (Server-side LLM Tool-Calling Assistant)
-│   │   ├── router.py
-│   │   ├── schemas.py
-│   │   ├── tools.py
-│   │   └── service.py
 │   └── voice/                      # Module 7 (Multilingual Voice STT/TTS & Turn Pipeline)
-│       ├── router.py
-│       ├── schemas.py
-│       └── service.py
 ```
 
 ---
@@ -145,7 +149,7 @@ flowchart TD
 ### 3.1 Owner Rate Sovereignty & Precision Arithmetic
 
 - **Owner Rate Sovereignty:** `market.Equipment.RentalPricePerDay` and `market.Equipment.SecurityDeposit` are set exclusively by the verified equipment owner. The platform never applies ML surge pricing or hidden rate multipliers.
-- **Single Pure Calculator:** `Backend/app/core/pricing.py` exposes `calculate_rental_price_breakdown(...)` using Python `decimal.Decimal` (`ROUND_HALF_UP` to `0.01`) matching SQL Server `decimal(18,2)`. Both `POST /api/v1/intelligence/price-breakdown` and `POST /api/v1/bookings` invoke this exact function so preview quotes reconcile bit-for-bit with persisted `booking.Bookings` and `booking.BookingCharges` rows.
+- **Single Pure Calculator:** `intelligence/app/engines/pricing.py` (and shared Decimal calculator in `backend/app/core/pricing.py`) exposes deterministic rental cost breakdown using Python `decimal.Decimal` (`ROUND_HALF_UP` to `0.01`) matching SQL Server `decimal(18,2)`. Both `POST /api/v1/intelligence/price-breakdown` (via `intelligence/` `POST /api/v1/pricing/estimate`) and `POST /api/v1/bookings` apply this exact formula so preview quotes reconcile bit-for-bit with persisted `booking.Bookings` and `booking.BookingCharges` rows.
 
 ### 3.2 Deterministic Cost Formula & `booking.BookingCharges` Mapping
 
@@ -188,7 +192,7 @@ Replaces the retired ML price predictor for owners setting their listing price:
 - `GET /api/v1/agriculture/crops/{crop_id}/operations`
 - `GET /api/v1/agriculture/regions/{state_code}/context`
 
-The engine combines live `AgriRentDB` queries (`agri.Crops`, `agri.CropOperations`, `agri.OperationEquipmentCategories`, `core.States`, `core.Districts`) with a version-controlled Python regional knowledge registry (`Backend/app/modules/agriculture/regional_registry.py`) for **Karnataka (`KA`)**, **Tamil Nadu (`TN`)**, and **Kerala (`KL`)**:
+The engine combines live read-only `AgriRentDB` queries (`agri.Crops`, `agri.CropOperations`, `agri.OperationEquipmentCategories`, `core.States`, `core.Districts`) with a version-controlled Python regional knowledge registry (`intelligence/app/engines/agri_context.py`, exposed via `GET /api/v1/agriculture/context` and proxied by `backend/app/modules/agriculture/`) for **Karnataka (`KA`)**, **Tamil Nadu (`TN`)**, and **Kerala (`KL`)**:
 
 | State | `StateCode` | Seeded `core.Districts` in `AgriRentDB` | Actual Administrative Districts | Regional Seasons & Mechanization Profile |
 | :--- | :---: | :---: | :---: | :--- |
@@ -216,7 +220,7 @@ Every agricultural context payload includes `coverageStatus` and `limitations[]`
 - `GET /api/v1/weather/forecast`
 - `GET /api/v1/weather/advisory`
 
-All weather calls execute server-side in `Backend/app/adapters/weather.py` using `httpx.AsyncClient` against OpenWeatherMap (`Current Weather /data/2.5/weather` and `5-Day/3-Hour Forecast /data/2.5/forecast`), resolving coordinates from `core.Addresses` (`Latitude`, `Longitude`), district centroids, or cached geocoding.
+All weather calls execute server-side in `backend/app/adapters/weather.py` using `httpx.AsyncClient` against OpenWeatherMap (`Current Weather /data/2.5/weather` and `5-Day/3-Hour Forecast /data/2.5/forecast`), resolving coordinates from `core.Addresses` (`Latitude`, `Longitude`), district centroids, or cached geocoding.
 
 ### 5.2 Attribution, Caching & Honest Failure Handling
 
@@ -252,7 +256,7 @@ Mandatory disclaimer included on every advisory response: `"Scheduling guidance 
 
 ### 6.1 Pipeline: LLM Query -> Pydantic Validation -> Parameterized SQLAlchemy
 
-**Endpoint:** `POST /api/v1/intelligence/nl-search`
+**Endpoints:** `POST /api/v1/intelligence/search` (frontend unified search -> `intelligence/` `:8001` `POST /api/v1/search`) and `POST /api/v1/intelligence/nl-search` (`intelligence/` `:8001` `POST /api/v1/search/parse`)
 
 ```mermaid
 flowchart LR
@@ -340,7 +344,7 @@ Audio Upload (audio/webm, audio/ogg, audio/wav; max 10 MB / 60s)
 
 ### 8.2 Adapter Strategy & Honest Status Tracking
 
-All voice providers sit behind `Backend/app/adapters/voice.py` (`VoiceAdapter` Protocol):
+All voice providers sit behind `backend/app/adapters/voice.py` (`VoiceAdapter` Protocol):
 
 | Tier | Provider Option | Role & Trade-offs |
 | :--- | :--- | :--- |
