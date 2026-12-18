@@ -1,164 +1,245 @@
-# AgriRentDB Database Integration Guide (SQL Server + Prisma ORM)
+# AgriRentDB Database Integration Guide (Python SQLAlchemy 2.x + pyodbc)
 
-> **Scope:** Authoritative database connectivity, Prisma ORM introspection workflow, concurrency control, filtered-index handling, and double-booking prevention for `AgriRentDB` on `THEJAS\SQLEXPRESS`.
+> **Scope:** Authoritative database connectivity, `pydantic-settings` configuration, strict schema immutability rules, connection pooling, FastAPI session lifecycle, `rowversion` optimistic concurrency, filtered-index handling, and `UPDLOCK, HOLDLOCK` double-booking prevention for `AgriRentDB` on `THEJAS\SQLEXPRESS`.
 >
 > **Companion Docs:** [database-schema-reference.md](./database-schema-reference.md) | [add-auth-token-tables.sql](./sql/add-auth-token-tables.sql)
 
 ---
 
-## 1. Current SQL Server State & Enabling TCP/IP for Prisma
+## 1. Verified Driver Stack & SQL Server Environment
 
-### Observed State on `THEJAS\SQLEXPRESS`
+### Live Connectivity Verification
 
-Live inspection of the local SQL Server instance confirmed the following configuration:
+Direct verification against the live local SQL Server instance succeeded with Windows Authentication:
 
-| Check | Observed Value | Impact |
+| Component | Verified Value / Requirement | Notes |
 |---|---|---|
-| **Instance Name** | `THEJAS\SQLEXPRESS` (`MSSQL17.SQLEXPRESS`, SQL Server 2025 Express `17.0.1000.7`) | Active and hosting `AgriRentDB` |
-| **Database Engine Service (`MSSQL$SQLEXPRESS`)** | `Running` | Accepts local Shared Memory connections |
-| **SQL Server Browser (`SQLBrowser`)** | `Stopped` | Named-instance UDP 1434 discovery is inactive |
-| **TCP/IP Protocol (`SuperSocketNetLib\Tcp\Enabled`)** | `0` (Disabled) | No TCP port listening on `1433` or dynamic ports |
-| **IPAll Port Settings** | `TcpPort = ""`, `TcpDynamicPorts = "0"` | TCP endpoints are unconfigured |
-
-`sqlcmd -S "THEJAS\SQLEXPRESS" -d AgriRentDB -E` currently succeeds over **Shared Memory / NTLM**, whereas Prisma's SQL Server connector (the Rust `tiberius` TDS driver) communicates **exclusively over TCP/IP**. Until TCP/IP is enabled, Prisma (`db pull` and runtime queries) cannot connect to `AgriRentDB`.
-
----
-
-### Option A (Recommended): Enable TCP/IP on Static Port `1433`
-
-Using a fixed TCP port (`1433`) avoids depending on `SQLBrowser` (UDP `1434`) and provides deterministic connection strings across local Node.js/Express and Prisma CLI commands.
-
-#### Via SQL Server Configuration Manager (GUI)
-
-1. Open **SQL Server Configuration Manager** (`SQLServerManager17.msc` or via Start Menu).
-2. Expand **SQL Server Network Configuration** → **Protocols for SQLEXPRESS**.
-3. Right-click **TCP/IP** → **Enable** (sets `Enabled = Yes`).
-4. Right-click **TCP/IP** → **Properties** → **IP Addresses** tab.
-5. Scroll to the bottom **IPAll** section:
-   - Clear **TCP Dynamic Ports** (leave it completely blank, not `0`).
-   - Set **TCP Port** to `1433`.
-6. Click **OK**.
-7. Go to **SQL Server Services**, right-click **SQL Server (SQLEXPRESS)** (`MSSQL$SQLEXPRESS`), and click **Restart**.
-
-#### Via Elevated PowerShell (Administrator)
-
-```powershell
-# Run in an Administrator PowerShell terminal
-$tcpBase = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQLServer\SuperSocketNetLib\Tcp"
-Set-ItemProperty -Path $tcpBase -Name "Enabled" -Value 1
-Set-ItemProperty -Path "$tcpBase\IPAll" -Name "TcpDynamicPorts" -Value ""
-Set-ItemProperty -Path "$tcpBase\IPAll" -Name "TcpPort" -Value "1433"
-
-Restart-Service -Name "MSSQL`$SQLEXPRESS" -Force
-```
-
-#### Verification Commands
-
-```powershell
-# 1. Confirm port 1433 is listening
-Get-NetTCPConnection -LocalPort 1433 -State Listen
-
-# 2. Confirm sqlcmd connects explicitly over TCP (not Shared Memory)
-sqlcmd -S "tcp:127.0.0.1,1433" -d AgriRentDB -E -Q "SELECT @@SERVERNAME AS ServerName, DB_NAME() AS DatabaseName;"
-```
+| **SQL Server Instance** | `THEJAS\SQLEXPRESS` | Microsoft SQL Server 2025 (RTM) `17.0.1000.7`, Express Edition |
+| **Target Database** | `AgriRentDB` | `30` tables across `8` schemas, `317` columns, `49` FKs, `77` CHECKs |
+| **Isolation Settings** | `RCSI = OFF`, `Snapshot = OFF` | Default `READ COMMITTED` locking; requires `UPDLOCK, HOLDLOCK` for booking ranges |
+| **ODBC Driver** | `ODBC Driver 18 for SQL Server` | Installed and verified via `pyodbc.drivers()` |
+| **DBAPI Driver** | `pyodbc >= 5.3.0` | Verified locally with `pyodbc 5.3.0` |
+| **ORM / Core** | **Target `sqlalchemy >= 2.0.36` in `Backend/.venv`** | Verified locally on `2.0.29` returning `('AgriRentDB', 30)`, which emits `SAWarning: Unrecognized server version info '17.0.1000.7'` on SQL Server 2025; upgrade to `>=2.0.36` inside `Backend/.venv` |
 
 > [!NOTE]
-> Localhost connections (`127.0.0.1` / `localhost:1433`) work without modifying Windows Defender Firewall. Only add an inbound TCP `1433` firewall rule if another machine on the LAN needs to connect.
+> Unlike Node/Prisma's Rust `tiberius` driver (which requires TCP/IP port `1433` or `SQLBrowser`), Windows `pyodbc` + `ODBC Driver 18 for SQL Server` connects directly to `THEJAS\SQLEXPRESS` over local Windows Shared Memory / named-instance resolution using Windows Authentication (`Trusted_Connection=yes;TrustServerCertificate=yes;`). For remote hosts or Dockerized Linux services, enable TCP/IP on SQL Server (`1433`) and configure SQL/service-identity auth.
 
 ---
 
-### Option B (Alternative): Dynamic Port with `SQLBrowser`
+## 2. Connection Strings & `pydantic-settings` Configuration
 
-If port `1433` is occupied by another SQL Server instance:
+**Never hardcode credentials, passwords, or secrets in source code.** All database parameters must be injected via environment variables (or a secrets manager in production) and validated through `pydantic-settings` in `Backend/app/core/config.py`.
 
-1. Enable **TCP/IP** (`Enabled = 1`) and keep `IPAll\TcpDynamicPorts = 0`, `IPAll\TcpPort = ""`.
-2. Restart `MSSQL$SQLEXPRESS`.
-3. Set **SQL Server Browser** (`SQLBrowser`) startup type to `Automatic` and start it so UDP `1434` resolves the dynamic port for `SQLEXPRESS`:
-   ```powershell
-   Set-Service -Name "SQLBrowser" -StartupType Automatic
-   Start-Service -Name "SQLBrowser"
-   ```
-4. Use `;instanceName=SQLEXPRESS` in the Prisma connection string instead of `:1433`.
+### Local Development (Windows Authentication)
 
----
+Exact verified ODBC connection string for local `THEJAS\SQLEXPRESS`:
 
-### Prisma `DATABASE_URL` Connection Strings
-
-#### Local Windows Development (Windows Authentication / SSPI)
-
-```env
-# Static port 1433 (Option A - Recommended)
-DATABASE_URL="sqlserver://localhost:1433;database=AgriRentDB;integratedSecurity=true;trustServerCertificate=true"
-
-# Dynamic port via SQLBrowser (Option B)
-# DATABASE_URL="sqlserver://localhost;instanceName=SQLEXPRESS;database=AgriRentDB;integratedSecurity=true;trustServerCertificate=true"
+```text
+DRIVER={ODBC Driver 18 for SQL Server};SERVER=THEJAS\SQLEXPRESS;DATABASE=AgriRentDB;Trusted_Connection=yes;TrustServerCertificate=yes;
 ```
 
-#### Container / Linux / Cloud SQL Server (SQL Authentication)
-
-When deploying to Linux containers or managed SQL Server (e.g., AWS RDS for SQL Server) where Windows SSPI is unavailable:
+Example local `.env` (gitignored, never committed):
 
 ```env
-DATABASE_URL="sqlserver://<db-host>:1433;database=AgriRentDB;user=<db-user>;password=<url-encoded-password>;encrypt=true;trustServerCertificate=false"
+APP_ENV=development
+DB_AUTH_MODE=windows
+DB_DRIVER=ODBC Driver 18 for SQL Server
+DB_SERVER=THEJAS\SQLEXPRESS
+DB_NAME=AgriRentDB
+DB_TRUST_SERVER_CERTIFICATE=yes
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT=30
+DB_POOL_RECYCLE=1800
+```
+
+### Production / Linux Containers / Cloud SQL Server (Service Identity or SQL Auth)
+
+In Linux containers, ECS tasks, or cloud environments (e.g., AWS RDS for SQL Server) where Windows SSPI (`Trusted_Connection=yes`) is unavailable, authenticate using a dedicated least-privilege SQL service identity injected at runtime via environment variables / AWS Secrets Manager:
+
+```env
+APP_ENV=production
+DB_AUTH_MODE=sql
+DB_DRIVER=ODBC Driver 18 for SQL Server
+DB_SERVER=agrirent-prod.xxxx.ap-south-1.rds.amazonaws.com,1433
+DB_NAME=AgriRentDB
+DB_USER=agrirent_app_svc
+DB_PASSWORD=<injected-from-secrets-manager>
+DB_ENCRYPT=yes
+DB_TRUST_SERVER_CERTIFICATE=no
 ```
 
 > [!IMPORTANT]
-> - `trustServerCertificate=true` is acceptable **only** for local development with SQL Server Express's self-signed certificate. Set `trustServerCertificate=false` and `encrypt=true` with a trusted CA certificate in staging/production.
-> - Optional Prisma pool parameters can be appended if needed under load (e.g., `;connection_limit=20;pool_timeout=15`).
+> - `TrustServerCertificate=yes` is permitted **only** for local development against `THEJAS\SQLEXPRESS`'s self-signed certificate. Production deployments **must** enforce `Encrypt=yes;TrustServerCertificate=no;` with a trusted CA certificate.
+> - Always URL-encode the full ODBC string with `urllib.parse.quote_plus(...)` when constructing `mssql+pyodbc:///?odbc_connect=...` so special characters (`\`, `;`, spaces, password symbols) never break URL parsing.
 
----
+### `pydantic-settings` Configuration Pattern (`Backend/app/core/config.py`)
 
-## 2. Prisma ORM Configuration & Read-Only `db pull` Workflow
+```python
+from functools import lru_cache
+from typing import Literal
+from urllib.parse import quote_plus
 
-### Approved Rules
+from pydantic import SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-1. **Database-First / Introspection-Only:** `AgriRentDB` is the source of truth.
-2. **ONLY use `npx prisma db pull`** to synchronize `prisma/schema.prisma` with `AgriRentDB`, followed by `npx prisma generate`.
-3. **NEVER run `prisma db push`, `prisma migrate dev`, `prisma migrate deploy`, or `prisma migrate reset`** against `AgriRentDB`.
 
-### Why `db push` and `prisma migrate` Are Prohibited
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
-Live `AgriRentDB` contains database features that Prisma's schema DSL does not fully model:
-- **77 `CHECK` constraints** (`CK_*`) validating enums, JSON payloads (`isjson()`), phone/email/PIN patterns, and date ordering.
-- **4 filtered indexes**, including 3 filtered unique indexes (`UX_EquipmentImages_Primary`, `UX_PaymentTransactions_ProviderTransaction`, `UX_Refunds_ProviderRefundId`) and 1 filtered non-unique index (`IX_Notifications_User_Unread`).
-- **71 explicitly named `DEFAULT` constraints** (`DF_*`) and **12 `rowversion` columns**.
-- **8 SQL Server schemas** with `NO_ACTION` on all 49 foreign keys.
+    app_env: Literal["development", "staging", "production", "test"] = "development"
+    db_auth_mode: Literal["windows", "sql"] = "windows"
+    db_driver: str = "ODBC Driver 18 for SQL Server"
+    db_server: str = r"THEJAS\SQLEXPRESS"
+    db_name: str = "AgriRentDB"
+    db_user: str | None = None
+    db_password: SecretStr | None = None
+    db_encrypt: Literal["yes", "no"] = "yes"
+    db_trust_server_certificate: Literal["yes", "no"] = "yes"
 
-Running `prisma db push` or `prisma migrate` would detect schema drift and attempt to drop filtered indexes, strip `CHECK` constraints, or recreate defaults/FKs.
+    # SQLAlchemy QueuePool settings
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 1800
+    db_echo_sql: bool = False
 
-### Recommended `prisma/schema.prisma` Header
+    @model_validator(mode="after")
+    def validate_auth_and_tls(self) -> "DatabaseSettings":
+        if self.db_auth_mode == "sql" and (not self.db_user or not self.db_password):
+            raise ValueError("DB_USER and DB_PASSWORD are required when DB_AUTH_MODE=sql")
+        if self.app_env == "production" and self.db_trust_server_certificate == "yes":
+            raise ValueError("DB_TRUST_SERVER_CERTIFICATE must be 'no' in production")
+        return self
 
-```prisma
-generator client {
-  provider        = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-}
+    @property
+    def odbc_connection_string(self) -> str:
+        parts = [
+            f"DRIVER={{{self.db_driver}}}",
+            f"SERVER={self.db_server}",
+            f"DATABASE={self.db_name}",
+        ]
+        if self.db_auth_mode == "windows":
+            parts.append("Trusted_Connection=yes")
+        else:
+            assert self.db_user is not None and self.db_password is not None
+            parts.append(f"UID={self.db_user}")
+            parts.append(f"PWD={self.db_password.get_secret_value()}")
+            parts.append(f"Encrypt={self.db_encrypt}")
+        parts.append(f"TrustServerCertificate={self.db_trust_server_certificate}")
+        return ";".join(parts) + ";"
 
-datasource db {
-  provider = "sqlserver"
-  url      = env("DATABASE_URL")
-  schemas  = ["agri", "auth", "billing", "booking", "communication", "core", "engagement", "market"]
-}
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        return f"mssql+pyodbc:///?odbc_connect={quote_plus(self.odbc_connection_string)}"
+
+
+@lru_cache
+def get_db_settings() -> DatabaseSettings:
+    return DatabaseSettings()
 ```
 
-### Safe Schema Evolution Workflow
+---
 
-Whenever an approved schema change is needed (such as adding `auth.EmailVerificationTokens` and `auth.PasswordResetTokens`):
+## 3. Strict Schema Immutability Rules
 
-1. Author a reviewed, non-destructive T-SQL script in `docs/sql/` (e.g., [`docs/sql/add-auth-token-tables.sql`](./sql/add-auth-token-tables.sql)).
-2. Syntax-check with `SET PARSEONLY ON` via `sqlcmd`.
-3. Have an operator/DB owner execute the script manually against `AgriRentDB` using `sqlcmd` or SSMS.
-4. Pull the updated schema into Prisma:
-   ```bash
-   npx prisma db pull
-   git diff prisma/schema.prisma
-   npx prisma generate
-   ```
-5. Verify TypeScript compilation (`npx tsc --noEmit`).
+`AgriRentDB` is the **authoritative, pre-existing database** (30 tables across 8 schemas, 317 columns, 49 `NO_ACTION` foreign keys, 77 `CHECK` constraints, 71 named `DEFAULT` constraints, 4 filtered indexes, 12 `rowversion` columns, and 7 pre-seeded reference tables).
+
+### Non-Negotiable Rules
+
+1. **NEVER call `Base.metadata.create_all(bind=engine)` or `Base.metadata.drop_all()`.** Application startup, tests, and CLI scripts must never create, drop, or alter tables via SQLAlchemy metadata.
+2. **NEVER rename columns, change column types, or strip constraints.** Python ORM attributes map onto exact existing column names (e.g., `mapped_column("UserId", ...)`).
+3. **NEVER run destructive migrations** (including auto-generated Alembic DDL diffs or `DROP`/`ALTER` statements against existing tables).
+4. **Pending Auth Token Tables (`EmailVerificationTokens`, `PasswordResetTokens`):** These two tables **do not exist** in the 30 live tables of `AgriRentDB`. They remain documented in [`docs/sql/add-auth-token-tables.sql`](./sql/add-auth-token-tables.sql) **pending explicit user approval and manual execution**. Do not execute that DDL automatically from application code, and do not assume those tables exist at runtime until executed.
+
+### Approved Additive Evolution Workflow
+
+When a schema change is explicitly approved by the user:
+1. Author an additive, non-destructive T-SQL script under `docs/sql/` guarded by `OBJECT_ID` checks.
+2. Validate syntax with `SET PARSEONLY ON` using `sqlcmd` (never modifying live objects during validation).
+3. Have the user/DBA execute the script manually against `AgriRentDB`.
+4. Add or update the corresponding declarative model in `Backend/app/models/*.py` and update [`docs/database-schema-reference.md`](./database-schema-reference.md).
 
 ---
 
-## 3. Optimistic Concurrency with `rowversion` (`timestamp`)
+## 4. Connection Pooling, `SessionLocal`, FastAPI `get_db()`, and Health Checks
+
+### Engine, `QueuePool`, and `SessionLocal` (`Backend/app/db/session.py`)
+
+```python
+from collections.abc import Generator
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import QueuePool
+
+from app.core.config import get_db_settings
+
+settings = get_db_settings()
+
+engine = create_engine(
+    settings.sqlalchemy_database_url,
+    poolclass=QueuePool,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
+    pool_timeout=settings.db_pool_timeout,
+    pool_recycle=settings.db_pool_recycle,
+    pool_pre_ping=True,
+    fast_executemany=True,
+    echo=settings.db_echo_sql,
+)
+
+SessionLocal = sessionmaker(
+    bind=engine,
+    autocommit=False,
+    autoflush=False,
+    expire_on_commit=False,
+)
+
+
+def get_db() -> Generator[Session, None, None]:
+    """FastAPI request-scoped SQLAlchemy session dependency with safe rollback."""
+    db = SessionLocal()
+    try:
+        yield db
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+```
+
+### Pooling & Transaction Lifecycle Guidelines
+
+- **`pool_pre_ping=True` + `pool_recycle=1800`:** Protects `QueuePool` against stale TCP/ODBC connections closed by SQL Server or network idle timeouts.
+- **Explicit Transaction Boundaries:** Services/repositories own `db.commit()` (or `with db.begin():` for atomic multi-step mutations). `get_db()` guarantees `db.rollback()` on any unhandled exception and `db.close()` in `finally:` so checked-out connections always return cleanly to `QueuePool`.
+- **`fast_executemany=True`:** Enables `pyodbc` bulk parameter binding optimization when inserting batch records.
+- **App Shutdown Cleanup:** Call `engine.dispose()` in FastAPI's `lifespan` shutdown hook to close pooled ODBC handles cleanly.
+
+### Database Health Check (`/api/v1/health/db`)
+
+Use a lightweight, read-only query against `sys.tables` to verify both database connectivity and expected schema presence:
+
+```python
+def check_database_health(db: Session) -> dict[str, str | int]:
+    row = db.execute(
+        text("SELECT DB_NAME() AS db_name, COUNT(*) AS table_count FROM sys.tables;")
+    ).one()
+    return {
+        "database": str(row.db_name),
+        "table_count": int(row.table_count),
+    }
+```
+
+On the verified local `AgriRentDB` instance, this query returns `('AgriRentDB', 30)`. Never include raw connection strings, driver details, or ODBC error stack traces in public `/api/v1/health/db` error payloads—log full diagnostics server-side and return a sanitized `503 Service Unavailable` response.
+
+---
+
+## 5. Optimistic Concurrency with `rowversion` (`TIMESTAMP`)
 
 ### Tables Protected by `RowVersion` (12 Tables)
 
@@ -171,81 +252,242 @@ Whenever an approved schema change is needed (such as adding `auth.EmailVerifica
 | `billing` | `billing.PaymentOrders` |
 | `engagement` | `engagement.Disputes` |
 
-### How SQL Server `rowversion` Works with Prisma
+### SQLAlchemy 2.x + pyodbc `TIMESTAMP` Rules
 
-- SQL Server's `timestamp` (synonym `rowversion`) is an auto-incrementing 8-byte binary value (`Bytes` / `Uint8Array` / `Buffer` in Prisma).
-- SQL Server automatically assigns a new value on every `INSERT` and `UPDATE`. **Never** pass `RowVersion` in a Prisma `create` or `update` `data` payload.
-- Prisma does not automatically enforce `rowversion` equality in `prisma.<model>.update({ where: { id } })`. Concurrency checks must explicitly include `RowVersion` in the `WHERE` predicate.
+- SQL Server `rowversion` (`timestamp`) is an auto-incrementing 8-byte binary token returned by `pyodbc` as `bytes`.
+- Map it on the ORM model as:
+  ```python
+  from sqlalchemy import FetchedValue
+  from sqlalchemy.dialects.mssql import TIMESTAMP
+  from sqlalchemy.orm import Mapped, mapped_column
 
-### Recommended Repository Pattern (Atomic `updateMany` Check)
+  row_version: Mapped[bytes] = mapped_column(
+      "RowVersion", TIMESTAMP, server_default=FetchedValue(), nullable=False
+  )
+  ```
+- **Never** assign or mutate `row_version` in `INSERT` or `UPDATE` values—SQL Server generates it automatically.
+- Expose `RowVersion` to API clients as a base64 (or hex) concurrency token / `ETag`, decode back to `bytes` on write requests, and enforce it explicitly in the `UPDATE ... WHERE` clause:
 
-Encode `RowVersion` as a base64 or hex string when exposing an ETag/concurrency token in API responses, then decode back to `Buffer` for the conditional update inside a transaction:
+```python
+from datetime import datetime, timezone
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
-```ts
-import { PrismaClient } from '@prisma/client';
+from app.models.booking import Booking, BookingStatusHistory
 
-export class OptimisticConcurrencyError extends Error {
-  constructor(entity: string, id: bigint) {
-    super(`Concurrent modification detected for ${entity} (${id.toString()})`);
-    this.name = 'OptimisticConcurrencyError';
-  }
-}
 
-export async function updateBookingWithVersion(
-  prisma: PrismaClient,
-  bookingId: bigint,
-  expectedRowVersion: Buffer,
-  newStatus: string,
-  changedBy: bigint,
-  reason?: string
-) {
-  return prisma.$transaction(async (tx) => {
-    const result = await tx.bookings.updateMany({
-      where: {
-        BookingId: bookingId,
-        RowVersion: expectedRowVersion,
-      },
-      data: {
-        Status: newStatus,
-        UpdatedAt: new Date(),
-      },
-    });
+class OptimisticConcurrencyError(Exception):
+    """Raised when RowVersion no longer matches the persisted row."""
 
-    if (result.count === 0) {
-      const exists = await tx.bookings.findUnique({
-        where: { BookingId: bookingId },
-        select: { BookingId: true },
-      });
-      if (!exists) {
-        throw new Error(`Booking ${bookingId.toString()} not found`);
-      }
-      throw new OptimisticConcurrencyError('Bookings', bookingId); // Map to HTTP 409 Conflict
-    }
 
-    const updated = await tx.bookings.findUniqueOrThrow({
-      where: { BookingId: bookingId },
-    });
+def update_booking_status_with_version(
+    db: Session,
+    *,
+    booking_id: int,
+    expected_row_version: bytes,
+    new_status: str,
+    changed_by: int,
+    reason: str | None = None,
+) -> Booking:
+    current = db.execute(
+        select(Booking.booking_id, Booking.status).where(Booking.booking_id == booking_id)
+    ).one_or_none()
+    if current is None:
+        raise LookupError(f"Booking {booking_id} not found")
 
-    await tx.bookingStatusHistory.create({
-      data: {
-        BookingId: bookingId,
-        PreviousStatus: null, // Populate from pre-read state in service layer
-        NewStatus: newStatus,
-        ChangedBy: changedBy,
-        ChangeReason: reason ?? null,
-      },
-    });
+    stmt = (
+        update(Booking)
+        .where(
+            Booking.booking_id == booking_id,
+            Booking.row_version == expected_row_version,
+        )
+        .values(
+            status=new_status,
+            updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+    )
+    result = db.execute(stmt)
+    if result.rowcount == 0:
+        raise OptimisticConcurrencyError(
+            f"Concurrent modification detected for booking {booking_id}"
+        )  # Map to HTTP 409 Conflict
 
-    return updated;
-  });
-}
+    db.add(
+        BookingStatusHistory(
+            booking_id=booking_id,
+            previous_status=current.status,
+            new_status=new_status,
+            changed_by=changed_by,
+            change_reason=reason,
+        )
+    )
+    db.commit()
+    return db.get(Booking, booking_id)
 ```
 
 ---
 
-## 4. Filtered Index Caveats & Handling
+## 6. Double-Booking Prevention (`UPDLOCK, HOLDLOCK` Transaction Locking)
 
-`AgriRentDB` defines **4 filtered indexes** that require explicit application-layer awareness when using Prisma:
+### Why Plain `SELECT` + `INSERT` Fails
+
+`AgriRentDB` runs with `READ_COMMITTED_SNAPSHOT = OFF` and has no SQL Server range-exclusion constraints on `[StartAt, EndAt)`. Under default `READ COMMITTED`, two concurrent booking requests for overlapping dates on the same machine can both read zero conflicts and both insert overlapping bookings.
+
+### Authoritative SQLAlchemy 2.x Locking Pattern
+
+Serialize booking creation and owner availability-block mutations **per `EquipmentId`** by locking the parent `market.Equipment` row first with `WITH (UPDLOCK, HOLDLOCK)`, then checking `booking.Bookings` and `market.EquipmentAvailabilityBlocks` under `WITH (UPDLOCK, HOLDLOCK)` inside the same transaction:
+
+```python
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.models.booking import Booking, BookingStatusHistory
+from app.models.market import EquipmentAvailabilityBlock
+
+
+def create_booking_safely(
+    db: Session,
+    *,
+    equipment_id: int,
+    renter_id: int,
+    pickup_address_id: int | None,
+    delivery_address_id: int | None,
+    start_at: datetime,
+    end_at: datetime,
+    rental_days: int,
+    booking_number: str,
+    renter_notes: str | None = None,
+) -> Booking:
+    with db.begin():
+        # 1. Serialize concurrent bookings/blocks for this EquipmentId
+        equipment = db.execute(
+            text(
+                """
+                SELECT
+                    EquipmentId,
+                    OwnerId,
+                    Status,
+                    IsVerified,
+                    RentalPricePerDay,
+                    SecurityDeposit,
+                    MinimumRentalDays,
+                    MaximumRentalDays
+                FROM market.Equipment WITH (UPDLOCK, HOLDLOCK)
+                WHERE EquipmentId = :equipment_id;
+                """
+            ),
+            {"equipment_id": equipment_id},
+        ).mappings().one_or_none()
+
+        if equipment is None:
+            raise LookupError("EQUIPMENT_NOT_FOUND")
+        if equipment["Status"] != "PUBLISHED" or not equipment["IsVerified"]:
+            raise ValueError("EQUIPMENT_NOT_BOOKABLE")
+        if equipment["OwnerId"] == renter_id:
+            raise ValueError("CANNOT_BOOK_OWN_EQUIPMENT")
+        if rental_days < equipment["MinimumRentalDays"] or (
+            equipment["MaximumRentalDays"] is not None
+            and rental_days > equipment["MaximumRentalDays"]
+        ):
+            raise ValueError("INVALID_RENTAL_DURATION")
+
+        # 2. Check overlapping active bookings under UPDLOCK, HOLDLOCK
+        overlapping_booking = db.execute(
+            text(
+                """
+                SELECT TOP (1) BookingId
+                FROM booking.Bookings WITH (UPDLOCK, HOLDLOCK)
+                WHERE EquipmentId = :equipment_id
+                  AND Status IN ('PENDING', 'CONFIRMED', 'ONGOING', 'DISPUTED')
+                  AND StartAt < :end_at
+                  AND EndAt > :start_at;
+                """
+            ),
+            {"equipment_id": equipment_id, "start_at": start_at, "end_at": end_at},
+        ).scalar_one_or_none()
+        if overlapping_booking is not None:
+            raise RuntimeError("EQUIPMENT_ALREADY_BOOKED")  # Map to HTTP 409
+
+        # 3. Check overlapping availability blocks under UPDLOCK, HOLDLOCK
+        overlapping_block = db.execute(
+            text(
+                """
+                SELECT TOP (1) AvailabilityBlockId
+                FROM market.EquipmentAvailabilityBlocks WITH (UPDLOCK, HOLDLOCK)
+                WHERE EquipmentId = :equipment_id
+                  AND StartAt < :end_at
+                  AND EndAt > :start_at;
+                """
+            ),
+            {"equipment_id": equipment_id, "start_at": start_at, "end_at": end_at},
+        ).scalar_one_or_none()
+        if overlapping_block is not None:
+            raise RuntimeError("EQUIPMENT_UNAVAILABLE_IN_RANGE")  # Map to HTTP 409
+
+        # 4. Deterministic Decimal pricing from authoritative DB rates
+        price_per_day = Decimal(equipment["RentalPricePerDay"])
+        security_deposit = Decimal(equipment["SecurityDeposit"])
+        sub_total = (price_per_day * Decimal(rental_days)).quantize(Decimal("0.01"))
+        total_amount = (sub_total + security_deposit).quantize(Decimal("0.01"))
+
+        # 5. Insert booking, availability block, and initial status history atomically
+        booking = Booking(
+            booking_number=booking_number,
+            equipment_id=equipment_id,
+            renter_id=renter_id,
+            pickup_address_id=pickup_address_id,
+            delivery_address_id=delivery_address_id,
+            start_at=start_at,
+            end_at=end_at,
+            rental_days=rental_days,
+            rental_price_per_day=price_per_day,
+            security_deposit=security_deposit,
+            sub_total=sub_total,
+            total_amount=total_amount,
+            currency_code="INR",
+            status="PENDING",
+            renter_notes=renter_notes,
+        )
+        db.add(booking)
+        db.flush()  # Populate booking.booking_id from IDENTITY(1,1)
+
+        db.add(
+            EquipmentAvailabilityBlock(
+                equipment_id=equipment_id,
+                start_at=start_at,
+                end_at=end_at,
+                block_type="BOOKING",
+                reason=f"Booking {booking_number}",
+                created_by=renter_id,
+            )
+        )
+        db.add(
+            BookingStatusHistory(
+                booking_id=booking.booking_id,
+                previous_status=None,
+                new_status="PENDING",
+                changed_by=renter_id,
+                change_reason="Booking created",
+            )
+        )
+
+    return booking
+```
+
+### Locking Rules & Deadlock Avoidance
+
+- **Canonical Lock Order:** Always lock `market.Equipment` **first** before reading or writing `booking.Bookings` or `market.EquipmentAvailabilityBlocks`—including when owners add `OWNER_BLOCK` / `MAINTENANCE` blocks or when cancellations remove `BOOKING` blocks.
+- **Parameterized Queries Only:** Always use SQLAlchemy `text(...)` with `:named` bind parameters (or Core/ORM expressions). Never interpolate user input into raw SQL strings.
+- **Transient Deadlock & Lock-Timeout Handling:** Catch `sqlalchemy.exc.DBAPIError` / `OperationalError` carrying SQL Server error `1205` (deadlock victim) or `1222` (lock request timeout) and apply a short bounded retry or map to `409 Conflict`.
+
+---
+
+## 7. Filtered Indexes & SQL Server / pyodbc Operational Caveats
+
+### Filtered Indexes in `AgriRentDB` (4 Total)
 
 | Schema.Table | Index Name | Unique? | Key Columns | Filter Predicate |
 |---|---|---:|---|---|
@@ -254,217 +496,18 @@ export async function updateBookingWithVersion(
 | `billing.Refunds` | `UX_Refunds_ProviderRefundId` | **Yes** | `ProviderRefundId` | `WHERE ([ProviderRefundId] IS NOT NULL)` |
 | `communication.Notifications` | `IX_Notifications_User_Unread` | No | `UserId, CreatedAt DESC` | `WHERE ([IsRead]=(0))` |
 
-### Why Prisma Needs Special Care
+Required application handling:
+1. **Primary Image Switching (`UX_EquipmentImages_Primary`):** Always unset the existing `IsPrimary = True` row for `EquipmentId` and call `db.flush()` **before** setting `IsPrimary = True` on the new image inside the same transaction.
+2. **Payment & Refund Idempotency (`UX_PaymentTransactions_ProviderTransaction`, `UX_Refunds_ProviderRefundId`):** Multiple `INITIATED` rows may have `NULL` provider IDs, while non-null provider IDs are globally unique. Pre-check by `ProviderTransactionId` / `ProviderRefundId` and handle `sqlalchemy.exc.IntegrityError` (SQL Server `2601` / `2627`) idempotently.
+3. **Unread Notification Index (`IX_Notifications_User_Unread`):** Always include `Notification.is_read.is_(False)` and `.order_by(Notification.created_at.desc())` so SQL Server uses the filtered covering index.
 
-1. **Omitted from `prisma/schema.prisma` Unique Selectors:** Prisma `db pull` ignores filtered unique indexes because Prisma `@@unique` cannot express a `WHERE` clause. Consequently:
-   - You cannot use `findUnique({ where: { ProviderTransactionId } })` — use `findFirst({ where: { ProviderTransactionId } })` instead.
-   - `prisma db push` would try to drop these indexes (another reason `db push` is forbidden).
-2. **Enforced at Runtime by SQL Server:** Even though Prisma doesn't show `UX_*` in `.prisma`, SQL Server **still rejects** violating writes with error **2601** (Cannot insert duplicate key row in object with unique index) or **2627**.
+### Additional Operational Caveats
 
-### Required Patterns
-
-#### A. Switching Primary Equipment Image (`UX_EquipmentImages_Primary`)
-
-Only one row per `EquipmentId` may have `IsPrimary = 1`. Always unset the current primary image **before** setting the new primary image inside the same transaction:
-
-```ts
-await prisma.$transaction(async (tx) => {
-  await tx.equipmentImages.updateMany({
-    where: { EquipmentId: equipmentId, IsPrimary: true },
-    data: { IsPrimary: false },
-  });
-
-  await tx.equipmentImages.update({
-    where: { EquipmentImageId: targetImageId },
-    data: { IsPrimary: true },
-  });
-});
-```
-
-> [!TIP]
-> If setting a newly uploaded image as primary, insert it with `IsPrimary: false` or clear existing primary flags first in the transaction before inserting with `IsPrimary: true`.
-
-#### B. Payment & Refund Idempotency (`UX_PaymentTransactions_ProviderTransaction` & `UX_Refunds_ProviderRefundId`)
-
-Multiple `INITIATED` rows may have `ProviderTransactionId = NULL` / `ProviderRefundId = NULL`, while any non-null provider ID must be globally unique.
-- Handle gateway callbacks/webhooks idempotently: query by `ProviderTransactionId` (`findFirst`) first, and catch unique-index violations (`P2002` or SQL error `2601`) to return the already-recorded transaction instead of failing the webhook.
-
-#### C. Unread Notification Queries (`IX_Notifications_User_Unread`)
-
-To take advantage of `IX_Notifications_User_Unread` (`WHERE IsRead = 0`), always include `IsRead: false` explicitly in unread notification queries and order by `CreatedAt: 'desc'`.
-
----
-
-## 5. Double-Booking Prevention (`UPDLOCK, HOLDLOCK` via `$queryRaw`)
-
-### Why Standard Prisma Queries Are Not Enough
-
-`AgriRentDB` has `READ_COMMITTED_SNAPSHOT = OFF` and no SQL Server exclusion constraints on `[StartAt, EndAt)` in `booking.Bookings` or `market.EquipmentAvailabilityBlocks`. Under default `READ COMMITTED`, two concurrent requests checking availability for the same equipment and overlapping dates can both read zero conflicts and both insert overlapping bookings.
-
-### Authoritative Locking Pattern
-
-Serialize booking creation and owner availability-block creation **per equipment item** by acquiring an `UPDLOCK, HOLDLOCK` lock on the target `market.Equipment` row (and checking `booking.Bookings` + `market.EquipmentAvailabilityBlocks` with `UPDLOCK, HOLDLOCK`) inside `prisma.$transaction`:
-
-```ts
-import { Prisma, PrismaClient } from '@prisma/client';
-
-interface LockedEquipmentRow {
-  EquipmentId: bigint;
-  OwnerId: bigint;
-  Status: string;
-  IsVerified: boolean;
-  RentalPricePerDay: Prisma.Decimal;
-  SecurityDeposit: Prisma.Decimal;
-  MinimumRentalDays: number;
-  MaximumRentalDays: number | null;
-}
-
-export async function createBookingSafely(
-  prisma: PrismaClient,
-  input: {
-    equipmentId: bigint;
-    renterId: bigint;
-    pickupAddressId: bigint | null;
-    deliveryAddressId: bigint | null;
-    startAt: Date;
-    endAt: Date;
-    rentalDays: number;
-    bookingNumber: string;
-    renterNotes?: string;
-  }
-) {
-  return prisma.$transaction(
-    async (tx) => {
-      // 1. Serialize all concurrent booking/block writes for this EquipmentId
-      const [equipment] = await tx.$queryRaw<LockedEquipmentRow[]>`
-        SELECT
-          EquipmentId,
-          OwnerId,
-          Status,
-          IsVerified,
-          RentalPricePerDay,
-          SecurityDeposit,
-          MinimumRentalDays,
-          MaximumRentalDays
-        FROM market.Equipment WITH (UPDLOCK, HOLDLOCK)
-        WHERE EquipmentId = ${input.equipmentId};
-      `;
-
-      if (!equipment) {
-        throw new Error('EQUIPMENT_NOT_FOUND');
-      }
-      if (equipment.Status !== 'PUBLISHED' || !equipment.IsVerified) {
-        throw new Error('EQUIPMENT_NOT_BOOKABLE');
-      }
-      if (equipment.OwnerId === input.renterId) {
-        throw new Error('CANNOT_BOOK_OWN_EQUIPMENT');
-      }
-      if (
-        input.rentalDays < equipment.MinimumRentalDays ||
-        (equipment.MaximumRentalDays !== null && input.rentalDays > equipment.MaximumRentalDays)
-      ) {
-        throw new Error('INVALID_RENTAL_DURATION');
-      }
-
-      // 2. Check overlapping active bookings under UPDLOCK, HOLDLOCK
-      const overlappingBookings = await tx.$queryRaw<{ BookingId: bigint }[]>`
-        SELECT TOP (1) BookingId
-        FROM booking.Bookings WITH (UPDLOCK, HOLDLOCK)
-        WHERE EquipmentId = ${input.equipmentId}
-          AND Status IN ('PENDING', 'CONFIRMED', 'ONGOING', 'DISPUTED')
-          AND StartAt < ${input.endAt}
-          AND EndAt > ${input.startAt};
-      `;
-
-      if (overlappingBookings.length > 0) {
-        throw new Error('EQUIPMENT_ALREADY_BOOKED');
-      }
-
-      // 3. Check overlapping availability blocks (maintenance, owner blocks, or active booking blocks)
-      const overlappingBlocks = await tx.$queryRaw<{ AvailabilityBlockId: bigint }[]>`
-        SELECT TOP (1) AvailabilityBlockId
-        FROM market.EquipmentAvailabilityBlocks WITH (UPDLOCK, HOLDLOCK)
-        WHERE EquipmentId = ${input.equipmentId}
-          AND StartAt < ${input.endAt}
-          AND EndAt > ${input.startAt};
-      `;
-
-      if (overlappingBlocks.length > 0) {
-        throw new Error('EQUIPMENT_UNAVAILABLE_IN_RANGE');
-      }
-
-      // 4. Deterministic price calculation from authoritative DB rates
-      const subTotal = equipment.RentalPricePerDay.mul(input.rentalDays);
-      const totalAmount = subTotal.add(equipment.SecurityDeposit);
-
-      // 5. Insert booking, availability block, and initial status history atomically
-      const booking = await tx.bookings.create({
-        data: {
-          BookingNumber: input.bookingNumber,
-          EquipmentId: input.equipmentId,
-          RenterId: input.renterId,
-          PickupAddressId: input.pickupAddressId,
-          DeliveryAddressId: input.deliveryAddressId,
-          StartAt: input.startAt,
-          EndAt: input.endAt,
-          RentalDays: input.rentalDays,
-          RentalPricePerDay: equipment.RentalPricePerDay,
-          SecurityDeposit: equipment.SecurityDeposit,
-          SubTotal: subTotal,
-          TotalAmount: totalAmount,
-          CurrencyCode: 'INR',
-          Status: 'PENDING',
-          RenterNotes: input.renterNotes ?? null,
-        },
-      });
-
-      await tx.equipmentAvailabilityBlocks.create({
-        data: {
-          EquipmentId: input.equipmentId,
-          StartAt: input.startAt,
-          EndAt: input.endAt,
-          BlockType: 'BOOKING',
-          Reason: `Booking ${input.bookingNumber}`,
-          CreatedBy: input.renterId,
-        },
-      });
-
-      await tx.bookingStatusHistory.create({
-        data: {
-          BookingId: booking.BookingId,
-          PreviousStatus: null,
-          NewStatus: 'PENDING',
-          ChangedBy: input.renterId,
-          ChangeReason: 'Booking created',
-        },
-      });
-
-      return booking;
-    },
-    {
-      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-      maxWait: 5000,
-      timeout: 10000,
-    }
-  );
-}
-```
-
-### Locking Rules & Deadlock Avoidance
-
-- **Always lock `market.Equipment` first** before touching `booking.Bookings` or `market.EquipmentAvailabilityBlocks`, including when owners add `OWNER_BLOCK` / `MAINTENANCE` availability blocks or when a booking transitions to `CANCELLED` / `REJECTED` / `EXPIRED` (and removes/frees the corresponding `BOOKING` block).
-- **Parameterized tagged templates only:** Never use `$queryRawUnsafe` or string interpolation. Prisma's tagged template ``tx.$queryRaw`...` `` binds parameters safely via TDS prepared statements.
-- **Transient deadlock / lock timeout handling:** Catch SQL Server error `1205` (deadlock victim) and `1222` (lock request timeout) and map to bounded retry or `409 Conflict` so the user gets a clean message.
-
----
-
-## 6. Additional SQL Server & Prisma Operational Caveats
-
-| Area | `AgriRentDB` Behavior | Application Handling |
+| Area | `AgriRentDB` Behavior | SQLAlchemy 2.x + pyodbc Handling |
 |---|---|---|
-| **`bigint` Keys** | All 30 PKs and 49 FKs are `bigint` | Prisma returns JS `bigint`; serialize IDs as strings (or validated integers) in JSON API responses so `JSON.stringify` does not throw `TypeError`. |
-| **`decimal` Columns** | Money uses `decimal(18,2)`; coordinates use `decimal(9,6)`; quantity uses `decimal(10,2)` | Prisma returns `Prisma.Decimal`; never use floating-point JS `number` math for currency totals. |
-| **JSON `CHECK` Constraints** | `core.AuditLogs.OldValues`, `core.AuditLogs.NewValues`, and `billing.PaymentWebhookEvents.Payload` enforce `isjson(...) = 1` | Always serialize objects with `JSON.stringify(obj)` (never pass empty string `""`; use `null` for nullable JSON columns). |
-| **UTC Timestamps** | 29 tables use `datetime2(0)` (`sysutcdatetime()`); `core.AuditLogs.CreatedAt` uses `datetime2(3)` | Pass JS `Date` objects (UTC) and expect 1-second resolution on `datetime2(0)` columns. |
-| **`NO_ACTION` Foreign Keys** | All 49 FKs specify `ON DELETE NO_ACTION` / `ON UPDATE NO_ACTION` | Do not hard-delete referenced parent rows (`Users`, `Equipment`, `Bookings`); use status/flag transitions (`IsActive = 0`, `DeletedAt`, `CancelledAt`). |
-| **Computed/Normalized Columns** | `auth.Users.NormalizedEmail` (`CK_Users_NormalizedEmail`) and `auth.Roles.NormalizedRoleName` (`CK_Roles_RoleName`) are regular columns enforced by `CHECK` constraints, **not** computed columns | Always write `email.trim().toUpperCase()` to `NormalizedEmail` and `roleName.trim().toUpperCase()` to `NormalizedRoleName` on insert/update. |
+| **`bigint` Keys** | All 30 PKs and 49 FKs are `bigint` | Python `int` handles 64-bit integers natively; validate positive bounds in Pydantic schemas and serialize carefully if large IDs ever reach JS clients beyond `2^53 - 1`. |
+| **`decimal` Columns** | Money uses `decimal(18,2)`; coordinates use `decimal(9,6)`; quantity uses `decimal(10,2)` | Map with `Numeric(..., asdecimal=True)` and perform all math with `decimal.Decimal`—never Python `float`. |
+| **JSON `CHECK` Constraints** | `core.AuditLogs.OldValues`, `core.AuditLogs.NewValues`, and `billing.PaymentWebhookEvents.Payload` enforce `isjson(...) = 1` | Serialize dicts with `json.dumps(payload, ensure_ascii=False)` (never pass `""`; use `None` for nullable JSON columns). |
+| **UTC Timestamps** | 29 tables use `datetime2(0)`; `core.AuditLogs.CreatedAt` uses `datetime2(3)` | Store naive UTC `datetime` values (`datetime.now(timezone.utc).replace(tzinfo=None)`) matching SQL Server `sysutcdatetime()` defaults, and serialize responses with explicit `Z` UTC offset. |
+| **`NO_ACTION` Foreign Keys** | All 49 FKs use `ON DELETE NO_ACTION` / `ON UPDATE NO_ACTION` | Never hard-delete referenced parent rows (`Users`, `Equipment`, `Bookings`); use soft status/flag transitions (`IsActive = False`, `DeletedAt`, `CancelledAt`). |
+| **Normalized Columns** | `auth.Users.NormalizedEmail` and `auth.Roles.NormalizedRoleName` are regular columns guarded by `CHECK` constraints, **not** computed columns | Always write `.strip().upper()` explicitly into `NormalizedEmail` and `NormalizedRoleName` on insert and update. |
