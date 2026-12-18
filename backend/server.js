@@ -12,7 +12,6 @@ import connectDB from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import machineRoutes from "./routes/machineRoutes.js";
 import rentalRoutes from "./routes/rentalRoutes.js";
-import priceRoutes from "./routes/priceRoutes.js";
 import chatRoutes from "./routes/chatRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 // Models
@@ -33,8 +32,6 @@ app.use("/uploads", express.static("uploads"));
 app.use("/api/auth", authRoutes);
 app.use("/api/machines", machineRoutes);
 app.use("/api/rentals", rentalRoutes);
-// Price Prediction API
-app.use("/api/price", priceRoutes);
 // Chat API 
 app.use("/api/chat", chatRoutes);
 // File Uploads 

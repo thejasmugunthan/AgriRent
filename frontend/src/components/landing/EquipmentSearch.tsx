@@ -108,148 +108,159 @@ export const EquipmentSearch: React.FC = () => {
       className="relative z-20 -mt-8 pb-12 lg:-mt-12"
     >
       <div className="agri-container">
-        <div className="rounded-xl border border-agri-border-strong bg-white p-5 shadow-elevated sm:p-6">
-          <form onSubmit={handleSubmit} noValidate>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12 lg:items-end">
-              <SearchField
-                id="search-equipment"
-                label="Equipment Search"
-                icon={<Search className="h-3.5 w-3.5" />}
-                className="lg:col-span-3"
-              >
-                <input
+        <div className="overflow-hidden rounded-xl border border-agri-border-strong bg-white shadow-elevated">
+          {/* Top Forest Hairline Accent & Dock Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-agri-border bg-agri-ivory/70 px-5 py-3 sm:px-6">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-agri-forest">
+              <span className="h-2 w-2 rounded-full bg-agri-olive" aria-hidden="true" />
+              <span>Marketplace Availability Search</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIntelligentOpen((prev) => !prev)}
+              aria-expanded={intelligentOpen}
+              className="inline-flex items-center gap-1.5 rounded-md border border-agri-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-agri-forest transition-colors hover:border-agri-forest hover:bg-agri-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agri-forest"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-agri-olive" aria-hidden="true" />
+              <span>Not sure what equipment you need?</span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="p-5 sm:p-6">
+            <form onSubmit={handleSubmit} noValidate>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12 lg:items-end lg:gap-3">
+                <SearchField
                   id="search-equipment"
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tractor, harvester, rotavator..."
-                  className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3.5 text-sm text-agri-ink placeholder:text-agri-muted/75 focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
-                />
-              </SearchField>
-
-              <SearchField
-                id="search-category"
-                label="Equipment Category"
-                icon={<Tag className="h-3.5 w-3.5" />}
-                className="lg:col-span-2"
-              >
-                <select
-                  id="search-category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  label="Equipment Search"
+                  icon={<Search className="h-3.5 w-3.5" />}
+                  className="lg:col-span-3"
                 >
-                  <option value="">All Categories</option>
-                  {categoryOptions.map((opt) => (
-                    <option key={opt.slug} value={opt.slug}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </SearchField>
+                  <input
+                    id="search-equipment"
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Tractor, harvester, rotavator..."
+                    className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3.5 text-sm text-agri-ink placeholder:text-agri-muted/75 focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  />
+                </SearchField>
 
-              <SearchField
-                id="search-location"
-                label="Location"
-                icon={<MapPin className="h-3.5 w-3.5" />}
-                className="lg:col-span-2"
-              >
-                <input
+                <SearchField
+                  id="search-category"
+                  label="Equipment Category"
+                  icon={<Tag className="h-3.5 w-3.5" />}
+                  className="lg:col-span-2"
+                >
+                  <select
+                    id="search-category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  >
+                    <option value="">All Categories</option>
+                    {categoryOptions.map((opt) => (
+                      <option key={opt.slug} value={opt.slug}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </SearchField>
+
+                <SearchField
                   id="search-location"
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="District, town, or pincode"
-                  className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3.5 text-sm text-agri-ink placeholder:text-agri-muted/75 focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
-                />
-              </SearchField>
+                  label="Location"
+                  icon={<MapPin className="h-3.5 w-3.5" />}
+                  className="lg:col-span-2"
+                >
+                  <input
+                    id="search-location"
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="District, town, or pincode"
+                    className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3.5 text-sm text-agri-ink placeholder:text-agri-muted/75 focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  />
+                </SearchField>
 
-              <SearchField
-                id="search-start-date"
-                label="Rental Start Date"
-                icon={<Calendar className="h-3.5 w-3.5" />}
-                className="lg:col-span-2"
-              >
-                <input
+                <SearchField
                   id="search-start-date"
-                  type="date"
-                  min={todayISO}
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setDateError("");
-                  }}
-                  className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
-                />
-              </SearchField>
+                  label="Rental Start Date"
+                  icon={<Calendar className="h-3.5 w-3.5" />}
+                  className="lg:col-span-2"
+                >
+                  <input
+                    id="search-start-date"
+                    type="date"
+                    min={todayISO}
+                    value={startDate}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setDateError("");
+                    }}
+                    className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  />
+                </SearchField>
 
-              <SearchField
-                id="search-end-date"
-                label="Rental End Date"
-                icon={<Calendar className="h-3.5 w-3.5" />}
-                className="lg:col-span-2"
-              >
-                <input
+                <SearchField
                   id="search-end-date"
-                  type="date"
-                  min={startDate || todayISO}
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setDateError("");
-                  }}
-                  className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
-                />
-              </SearchField>
+                  label="Rental End Date"
+                  icon={<Calendar className="h-3.5 w-3.5" />}
+                  className="lg:col-span-2"
+                >
+                  <input
+                    id="search-end-date"
+                    type="date"
+                    min={startDate || todayISO}
+                    value={endDate}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setDateError("");
+                    }}
+                    className="h-11 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm text-agri-ink focus:border-agri-forest focus:bg-white focus:outline-none focus:ring-2 focus:ring-agri-forest/20"
+                  />
+                </SearchField>
 
-              <div className="md:col-span-2 lg:col-span-1">
-                <Button type="submit" className="h-11 w-full px-3">
-                  Find Equipment
-                </Button>
+                <div className="md:col-span-2 lg:col-span-1">
+                  <Button type="submit" className="h-11 w-full px-3">
+                    Find Equipment
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            {dateError ? (
-              <p
-                className="mt-3 text-sm font-medium text-[#a8322d]"
-                role="alert"
-              >
-                {dateError}
-              </p>
-            ) : null}
-          </form>
+              {dateError ? (
+                <p
+                  className="mt-3 text-sm font-medium text-[#a8322d]"
+                  role="alert"
+                >
+                  {dateError}
+                </p>
+              ) : null}
+            </form>
 
-          {/* Secondary Intelligent Search Option */}
-          <div className="mt-4 border-t border-agri-border pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setIntelligentOpen((prev) => !prev)}
-                aria-expanded={intelligentOpen}
-                className="inline-flex items-center gap-2 text-sm font-semibold text-agri-forest transition-colors hover:text-agri-secondary focus-visible:outline-none focus-visible:underline"
-              >
-                <Sparkles className="h-4 w-4 text-agri-olive" aria-hidden="true" />
-                <span>Not sure what equipment you need?</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(
-                    `/intelligent-search?q=${encodeURIComponent(EXAMPLE_PROMPT)}`
-                  )
-                }
-                className="text-left text-xs text-agri-muted transition-colors hover:text-agri-forest"
-              >
-                Try example: &ldquo;{EXAMPLE_PROMPT}&rdquo;
-              </button>
-            </div>
-
-            {intelligentOpen ? (
+            {/* Quick Example Hint */}
+            {!intelligentOpen ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-agri-border pt-3.5 text-xs text-agri-muted">
+                <span>
+                  Search by machine type or describe your crop operation to
+                  discover matching equipment.
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/intelligent-search?q=${encodeURIComponent(EXAMPLE_PROMPT)}`
+                    )
+                  }
+                  className="font-medium text-agri-forest transition-colors hover:text-agri-secondary"
+                >
+                  Try: &ldquo;{EXAMPLE_PROMPT}&rdquo;
+                </button>
+              </div>
+            ) : (
               <form
                 onSubmit={handleIntelligentSubmit}
-                className="mt-4 rounded-lg border border-agri-border bg-agri-ivory p-4"
+                className="mt-4 rounded-lg border border-agri-forest/20 bg-agri-ivory p-4"
               >
                 <label
                   htmlFor="intelligent-search-input"
@@ -287,7 +298,7 @@ export const EquipmentSearch: React.FC = () => {
                   </p>
                 )}
               </form>
-            ) : null}
+            )}
           </div>
         </div>
       </div>
