@@ -212,7 +212,7 @@ Executed inside a SQL Server transaction with row locking (`UPDLOCK, HOLDLOCK` o
 - **Email Verification (`auth.EmailVerificationTokens`):**
   - TTL: **24 hours**.
   - Requesting a resend revokes/invalidates any prior unused verification tokens for that `UserId` and enforces a cooldown (e.g., 60 seconds, rate-limited).
-  - `POST /api/v1/auth/verify-email`: inside a transaction, locks token row, verifies `UsedAt IS NULL`, `RevokedAt IS NULL`, and `ExpiresAt > SYSUTCDATETIME()`, marks `UsedAt = SYSUTCDATETIME()`, and updates `auth.Users` setting **both** `IsEmailVerified = 1` and `EmailVerifiedAt = SYSUTCDATETIME()` (satisfying `CK_Users_EmailVerification`). Writes `SECURITY` audit log.
+  - `POST /api/v1/auth/verify-email`: inside a transaction, locks token row, verifies `VerifiedAt IS NULL`, `RevokedAt IS NULL`, and `ExpiresAt > SYSUTCDATETIME()`, marks `VerifiedAt = SYSUTCDATETIME()`, and updates `auth.Users` setting **both** `IsEmailVerified = 1` and `EmailVerifiedAt = SYSUTCDATETIME()` (satisfying `CK_Users_EmailVerification`). Writes `SECURITY` audit log.
 - **Password Reset (`auth.PasswordResetTokens`):**
   - TTL: **30 minutes**.
   - `POST /api/v1/auth/forgot-password`: **Always returns `202 Accepted` / `200 OK`** with a generic message (`"If an account exists for that email, a reset link has been sent"`) regardless of whether the email exists, preventing account enumeration.

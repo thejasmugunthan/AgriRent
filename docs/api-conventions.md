@@ -292,13 +292,14 @@ Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**,
 | `POST` | `/api/v1/intelligence/recommendations` | Public / Auth | Explainable 10-step equipment recommendation pipeline (uses `agri.*`, availability, location, budget) |
 | `POST` | `/api/v1/intelligence/price-breakdown` | Public / Auth | Deterministic transparent rental pricing breakdown from owner rate + duration + charges + tax |
 | `POST` | `/api/v1/intelligence/nl-search` | Public / Auth | Gemini structured filter extraction -> strict Zod schema -> parameterized Prisma query |
+| `GET` | `/api/v1/intelligence/market-benchmark` | Public / Auth | Descriptive SQL-aggregated market pricing statistics by category/district (no ML prediction) |
 
 ### 7.10 `agriculture` — `/api/v1/agriculture`
 | Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/agriculture/crops` | Public | List active `agri.Crops` (`CropType` filterable) |
 | `GET` | `/api/v1/agriculture/crops/:cropId/operations` | Public | Ordered `agri.CropOperations` + mapped `agri.OperationEquipmentCategories` |
-| `GET` | `/api/v1/agriculture/context` | Public | Regional KA/TN/KL seasonal & crop-operation context with explicit coverage/limitation metadata |
+| `GET` | `/api/v1/agriculture/regions/:stateCode/context` | Public | Regional KA/TN/KL seasonal & crop-operation context with explicit coverage/limitation metadata |
 | `GET` | `/api/v1/agriculture/states` | Public | List active `core.States` |
 | `GET` | `/api/v1/agriculture/states/:stateId/districts` | Public | List active `core.Districts` for a state |
 
@@ -307,11 +308,13 @@ Auth legend: **Public** (no JWT), **Auth** (any authenticated user), **Farmer**,
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/weather/current` | Public / Auth | Current conditions (`lat`/`lon` or `districtId`) via server-side OpenWeatherMap adapter |
 | `GET` | `/api/v1/weather/forecast` | Public / Auth | Short-term forecast with source attribution, `fetchedAt`, and field-operation advisory |
+| `GET` | `/api/v1/weather/advisory` | Public / Auth | Rule-based agricultural scheduling advisory derived from verified OpenWeatherMap weather data |
 
 ### 7.12 `assistant` — `/api/v1/assistant`
 | Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/assistant/chat` | Auth (or gated Public) | Server-side Gemini tool-calling assistant with Zod-validated tool arguments & factual attribution |
+| `GET` | `/api/v1/assistant/sessions/:sessionId` | Auth | Retrieve assistant session history and tool-grounded context |
 | `DELETE` | `/api/v1/assistant/sessions/:sessionId` | Auth | Clear/reset assistant conversation context |
 
 ### 7.13 `voice` — `/api/v1/voice`
