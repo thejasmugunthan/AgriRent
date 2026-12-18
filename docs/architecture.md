@@ -93,7 +93,7 @@ flowchart LR
 | **`engagement`** | `Reviews`, `Disputes`, `SavedEquipment` | Verified renter reviews, structured dispute workflows, and saved equipment listings. |
 
 > [!IMPORTANT]
-> Exact column names, data types, constraints, and `rowversion` concurrency rules for all 30 tables are verified directly against `sys.*` catalogs in [`docs/database-schema-reference.md`](file:///docs/database-schema-reference.md) and [`docs/database-integration.md`](file:///docs/database-integration.md).
+> Exact column names, data types, constraints, and `rowversion` concurrency rules for all 30 tables are verified directly against `sys.*` catalogs in [`docs/database-schema-reference.md`](./database-schema-reference.md) and [`docs/database-integration.md`](./database-integration.md).
 
 ---
 
@@ -174,7 +174,7 @@ The existing `frontend/` workspace (CRA `react-scripts` 5.0.1) is upgraded **in-
 | **Public & Auth** | `/`, `/equipment`, `/login`, `/register`, `/verify-email`, `/reset-password` | **13-section Public Landing Page** (hero, search bar, crop/operation finder, featured categories, KA/TN/KL seasonal highlights, how-it-works, owner value prop, pricing transparency, weather advisory preview, AI assistant/voice preview, testimonials, FAQ, footer) + public marketplace browse/detail + auth flows. |
 | **Farmer Portal** | `/farmer/*` | **18 Farmer pages**: Dashboard, Browse/NL Search, Equipment Detail, Crop-Operation Recommender, Price & Quote Calculator, Booking Checkout, My Bookings, Booking Detail/Tracking, Payments & Invoices, Refunds, Saved Equipment, Weather & Crop Advisory, AI Assistant, Voice Assistant (`kn`/`ta`/`ml`/`en`), Messages, Notifications, Reviews, Disputes & Profile/Addresses. |
 | **Owner Portal** | `/owner/*` | **18 Owner pages**: Dashboard, Fleet List, Add Equipment, Edit Equipment, Availability Calendar & Blocks, Equipment Images & Specs, Incoming Booking Requests, Active Rentals, Completed Rentals, Earnings Overview, Payouts, Price Intelligence Guidance, Owner Analytics, Messages, Notifications, Reviews Received, Disputes, KYC/Documents & Profile. |
-| **Admin & Support Portal** | `/admin/*` | **15 Admin pages**: Executive Dashboard, User Management, Owner Verification Queue, Equipment Moderation, Categories & Agri Taxonomy, Bookings Monitor, Payments & Webhooks, Refunds & Payouts, Dispute Resolution Center, Reviews Moderation, Weather/Intelligence Health, Audit Logs (`core.AuditLogs`), System Settings (`core.SystemSettings`), Support Tickets/Messages, Platform Reports. |
+| **Admin & Support Portal** | `/admin/*` | **15 Admin pages**: Executive Dashboard, User Management, Owner Verification Queue, Equipment Moderation, Categories & Agri Taxonomy, Bookings Monitor, Payments & Webhooks, Refunds & Payouts, Dispute Resolution Center, Reviews Moderation, Weather/Intelligence Health, Audit Logs (`core.AuditLogs`), Platform Configuration, Support Tickets/Messages, Platform Reports. |
 
 ### 6.3 Role-Based Route Guards
 
@@ -205,7 +205,7 @@ Intelligence capabilities are consolidated in the Express TypeScript backend (`i
 - **Regional Context (KA/TN/KL)**: Explicit crop/season knowledge with transparent disclosure when district-level data is absent.
 - **Optional Python FastAPI Service**: Excluded from Phase 1–15; introduced in Phase 16 **only** if offline multilingual STT/TTS processing cannot run natively in Node.js or via cloud/browser APIs.
 
-Detailed specifications are maintained in [`docs/intelligent-system-architecture.md`](file:///docs/intelligent-system-architecture.md).
+Detailed specifications are maintained in [`docs/intelligent-system-architecture.md`](./intelligent-system-architecture.md).
 
 ---
 
