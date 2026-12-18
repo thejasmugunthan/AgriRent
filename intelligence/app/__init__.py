@@ -1,0 +1,1 @@
+"""AgriRent Intelligence FastAPI microservice."""
