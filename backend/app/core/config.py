@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # Intelligence Microservice
+    INTELLIGENCE_SERVICE_URL: str = "http://127.0.0.1:8001"
+    INTELLIGENCE_TIMEOUT_SECONDS: float = 10.0
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
