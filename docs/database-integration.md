@@ -19,7 +19,7 @@ Direct verification against the live local SQL Server instance succeeded with Wi
 | **Isolation Settings** | `RCSI = OFF`, `Snapshot = OFF` | Default `READ COMMITTED` locking; requires `UPDLOCK, HOLDLOCK` for booking ranges |
 | **ODBC Driver** | `ODBC Driver 18 for SQL Server` | Installed and verified via `pyodbc.drivers()` |
 | **DBAPI Driver** | `pyodbc >= 5.3.0` | Verified locally with `pyodbc 5.3.0` |
-| **ORM / Core** | **Target `sqlalchemy >= 2.0.36` in `Backend/.venv`** | Verified locally on `2.0.29` returning `('AgriRentDB', 30)`, which emits `SAWarning: Unrecognized server version info '17.0.1000.7'` on SQL Server 2025; upgrade to `>=2.0.36` inside `Backend/.venv` |
+| **ORM / Core** | **Target `sqlalchemy >= 2.0.36` in `backend/.venv` & `intelligence/.venv`** | Verified locally on `2.0.29` returning `('AgriRentDB', 30)`, which emits `SAWarning: Unrecognized server version info '17.0.1000.7'` on SQL Server 2025; upgrade to `>=2.0.36` inside both `backend/.venv` and `intelligence/.venv` (`intelligence/` connects read-only). |
 
 > [!NOTE]
 > Unlike Node/Prisma's Rust `tiberius` driver (which requires TCP/IP port `1433` or `SQLBrowser`), Windows `pyodbc` + `ODBC Driver 18 for SQL Server` connects directly to `THEJAS\SQLEXPRESS` over local Windows Shared Memory / named-instance resolution using Windows Authentication (`Trusted_Connection=yes;TrustServerCertificate=yes;`). For remote hosts or Dockerized Linux services, enable TCP/IP on SQL Server (`1433`) and configure SQL/service-identity auth.
@@ -28,7 +28,7 @@ Direct verification against the live local SQL Server instance succeeded with Wi
 
 ## 2. Connection Strings & `pydantic-settings` Configuration
 
-**Never hardcode credentials, passwords, or secrets in source code.** All database parameters must be injected via environment variables (or a secrets manager in production) and validated through `pydantic-settings` in `Backend/app/core/config.py`.
+**Never hardcode credentials, passwords, or secrets in source code.** All database parameters must be injected via environment variables (or a secrets manager in production) and validated through `pydantic-settings` in `backend/app/core/config.py` (read-write API service) and `intelligence/app/core/config.py` (read-only intelligence service).
 
 ### Local Development (Windows Authentication)
 
@@ -73,7 +73,7 @@ DB_TRUST_SERVER_CERTIFICATE=no
 > - `TrustServerCertificate=yes` is permitted **only** for local development against `THEJAS\SQLEXPRESS`'s self-signed certificate. Production deployments **must** enforce `Encrypt=yes;TrustServerCertificate=no;` with a trusted CA certificate.
 > - Always URL-encode the full ODBC string with `urllib.parse.quote_plus(...)` when constructing `mssql+pyodbc:///?odbc_connect=...` so special characters (`\`, `;`, spaces, password symbols) never break URL parsing.
 
-### `pydantic-settings` Configuration Pattern (`Backend/app/core/config.py`)
+### `pydantic-settings` Configuration Pattern (`backend/app/core/config.py`)
 
 ```python
 from functools import lru_cache
@@ -162,13 +162,13 @@ When a schema change is explicitly approved by the user:
 1. Author an additive, non-destructive T-SQL script under `docs/sql/` guarded by `OBJECT_ID` checks.
 2. Validate syntax with `SET PARSEONLY ON` using `sqlcmd` (never modifying live objects during validation).
 3. Have the user/DBA execute the script manually against `AgriRentDB`.
-4. Add or update the corresponding declarative model in `Backend/app/models/*.py` and update [`docs/database-schema-reference.md`](./database-schema-reference.md).
+4. Add or update the corresponding declarative model in `backend/app/models/*.py` and update [`docs/database-schema-reference.md`](./database-schema-reference.md).
 
 ---
 
 ## 4. Connection Pooling, `SessionLocal`, FastAPI `get_db()`, and Health Checks
 
-### Engine, `QueuePool`, and `SessionLocal` (`Backend/app/db/session.py`)
+### Engine, `QueuePool`, and `SessionLocal` (`backend/app/core/database.py` & `intelligence/app/core/database.py`)
 
 ```python
 from collections.abc import Generator

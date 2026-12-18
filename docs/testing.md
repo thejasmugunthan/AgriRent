@@ -1,8 +1,8 @@
 # AgriRent Testing & Verification Strategy
 
-> **Backend Test Stack:** `pytest`, `pytest-asyncio`, `httpx` (`AsyncClient` + `ASGITransport`), FastAPI `TestClient`, SQLAlchemy 2.x + `pyodbc` against `AgriRentDB`  
+> **Backend & Intelligence Test Stack:** `pytest`, `pytest-asyncio`, `httpx` (`AsyncClient` + `ASGITransport`), FastAPI `TestClient`, SQLAlchemy 2.x + `pyodbc` against `AgriRentDB` (`backend/tests/` & `intelligence/tests/`)  
 > **Frontend Test Stack:** `Vitest` (`^5.1.2`), `@testing-library/react` (`^16.3.0`), `@testing-library/jest-dom`, `jsdom`, `Playwright`  
-> **Scope:** Unit, API contract, rolled-back SQLAlchemy integration, SQL Server concurrency (`UPDLOCK, HOLDLOCK`), RBAC/security, mocked external adapters, and all 10 critical end-to-end scenarios.
+> **Scope:** Unit, API contract, rolled-back SQLAlchemy integration, SQL Server concurrency (`UPDLOCK, HOLDLOCK`), RBAC/security, intelligence engine & read-only `AgriRentDB` checks, mocked external adapters, and all 10 critical end-to-end scenarios.
 
 ---
 
@@ -18,27 +18,32 @@
 ## 2. Test Directory Layout
 
 ```text
-Backend/
+backend/
 └── tests/
     ├── conftest.py                  # Engine, rolled-back Session SAVEPOINT fixture, httpx AsyncClient, mock adapters
     ├── factories.py                 # Deterministic SQLAlchemy test entity builders (Users, Addresses, Equipment, Bookings)
     ├── unit/
     │   ├── test_pricing.py          # Decimal calculations, BookingCharges mapping, GST/service fee/discount bounds
-    │   ├── test_recommendations.py  # 10-step scoring rubric, tie-breaking, duration & hierarchy expansion
     │   ├── test_nl_search_schema.py # NlSearchFilters Pydantic v2 strictness (extra='forbid', SQL-injection rejection)
     │   ├── test_security_utils.py   # pwdlib Argon2id/bcrypt verify, JWT claims, Razorpay HMAC-SHA256 verification
     │   └── test_state_machines.py   # Bookings.Status & Equipment.Status allowed transitions
     ├── api/
-    │   ├── test_health_probes.py    # /api/v1/health & /api/v1/health/db
+    │   ├── test_health.py           # /api/v1/health & /api/v1/health/db
     │   ├── test_auth_rbac.py        # Register, login, refresh rotation, replay detection, lockout, RBAC dependencies
-    │   ├── test_intelligence_api.py # Recommendations, price-breakdown, market-benchmark, nl-search, assistant, voice
+    │   ├── test_intelligence_api.py # Gateway tests (/api/v1/intelligence/* -> mocked httpx to intelligence/ :8001)
     │   └── test_weather_agri_api.py # KA/TN/KL context uncertainty disclosures & OpenWeatherMap attribution/fallback
     ├── integration/
+    │   ├── test_database.py         # Live AgriRentDB connectivity (30 tables) & ORM mappings
     │   ├── test_db_constraints.py   # Live AgriRentDB CHECKs, filtered unique indexes, RowVersion optimistic concurrency
     │   ├── test_booking_flow.py     # End-to-end quote -> booking -> BookingCharges -> status history in rolled-back session
     │   └── test_webhooks_refunds.py # Razorpay HMAC + PaymentWebhookEvents idempotency + Refunds constraints
     └── concurrency/
         └── test_booking_overlap.py  # Parallel asyncio/threaded POST /bookings against SQL Server UPDLOCK, HOLDLOCK
+
+intelligence/
+└── tests/
+    ├── test_health.py               # /api/v1/health & /api/v1/health/db -> read-only AgriRentDB (30 tables)
+    └── test_engines.py              # NL parser, Paddy crop-operation lookup, deterministic pricing, KA/TN/KL, availability exclusion
 
 frontend/
 ├── src/
@@ -52,7 +57,7 @@ frontend/
 
 ---
 
-## 3. Backend Pytest Strategy (`Backend/tests/`)
+## 3. Backend & Intelligence Pytest Strategy (`backend/tests/` & `intelligence/tests/`)
 
 ### 3.1 `httpx` (`AsyncClient` / `TestClient`) + `pytest-asyncio`
 
@@ -65,7 +70,7 @@ frontend/
 To test real SQL Server `T-SQL` queries, `CHECK` constraints, `FK` relationships, and `RowVersion` tokens without polluting `AgriRentDB`:
 
 ```python
-# Backend/tests/conftest.py (reference pattern)
+# backend/tests/conftest.py (reference pattern)
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
@@ -139,11 +144,11 @@ Configured in [frontend/vite.config.ts](../frontend/vite.config.ts) (`environmen
 
 ## 6. Test Execution Commands
 
-### Backend (`Backend/`)
+### Backend (`backend/`)
 
 ```powershell
-# Activate Backend virtual environment
-.\Backend\.venv\Scripts\Activate.ps1
+# Activate backend virtual environment
+.\backend\.venv\Scripts\Activate.ps1
 
 # 1. Fast unit & mocked API tests (no SQL Server required)
 pytest tests/unit tests/api -v
@@ -156,6 +161,16 @@ pytest tests/concurrency -m concurrency -v
 
 # 4. Full suite with coverage gate
 pytest --cov=app --cov-report=term-missing
+```
+
+### Intelligence Microservice (`intelligence/`)
+
+```powershell
+# Activate intelligence virtual environment
+.\intelligence\.venv\Scripts\Activate.ps1
+
+# Run intelligence health & engine verification suite against read-only AgriRentDB
+pytest tests -v
 ```
 
 ### Frontend (`frontend/`)
