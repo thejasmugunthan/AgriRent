@@ -86,6 +86,21 @@ const PREVIEW_SCENARIOS: ScenarioExample[] = [
     explanation:
       "Rather than recommending standard utility tractors for harvesting, operation mapping prioritizes combine harvesters and checks local rainfall windows before booking.",
   },
+  {
+    id: "crop-protection",
+    tabLabel: "Crop spraying",
+    farmerQuery: "Need a sprayer for cotton pest management this week.",
+    operation: "Plant Protection & Foliar Spraying (agri.CropOperations)",
+    categories: ["Sprayers"],
+    matchingFocus: "High-capacity boom or power sprayer calibrated for row crops",
+    locationScope: "Matched near farmer district with weather wind/rain context",
+    availabilityRule:
+      "Verifies real owner availability blocks before marking bookable",
+    costEstimate:
+      "Owner-defined daily rate x rental duration + security deposit",
+    explanation:
+      "Matches Cotton plant-protection operations directly to Sprayers and flags wind speed or rain forecasts that affect spray drift.",
+  },
 ];
 
 export const IntelligenceSection: React.FC = () => {
@@ -101,9 +116,15 @@ export const IntelligenceSection: React.FC = () => {
       id="intelligence"
       ref={ref}
       data-visible={isVisible}
-      className="reveal-section bg-agri-forest py-20 text-white lg:py-28"
+      className="reveal-section agri-topo-dark relative overflow-hidden bg-agri-forest py-20 text-white lg:py-28"
     >
-      <div className="agri-container">
+      {/* Subtle ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-40 top-0 h-[420px] w-[420px] rounded-full bg-agri-lime/10 blur-3xl"
+      />
+
+      <div className="agri-container relative z-10">
         <div className="grid items-start gap-12 lg:grid-cols-12 lg:gap-14">
           {/* Left Column */}
           <div className="lg:col-span-5">
@@ -142,9 +163,9 @@ export const IntelligenceSection: React.FC = () => {
 
           {/* Right Column: Realistic Interactive Application UI */}
           <div className="lg:col-span-7">
-            <div className="overflow-hidden rounded-xl border border-white/15 bg-[#0d2e20] shadow-elevated">
+            <div className="overflow-hidden rounded-xl border border-white/15 bg-[#0c2b1e] shadow-elevated">
               {/* Top App Chrome */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0b261b] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#092218] px-5 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-agri-lime/15 text-agri-lime">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -160,7 +181,7 @@ export const IntelligenceSection: React.FC = () => {
                 </div>
 
                 <div
-                  className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 p-1"
+                  className="flex flex-wrap items-center gap-1 rounded-md border border-white/10 bg-white/5 p-1"
                   role="tablist"
                   aria-label="Sample farming scenarios"
                 >
@@ -181,6 +202,17 @@ export const IntelligenceSection: React.FC = () => {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* 3-Step Pipeline Status Bar */}
+              <div className="grid grid-cols-3 border-b border-white/10 bg-white/[0.03] text-[11px] font-semibold uppercase tracking-wider text-agri-lime/90">
+                <div className="border-r border-white/10 px-4 py-2">
+                  01 Crop &amp; Task
+                </div>
+                <div className="border-r border-white/10 px-4 py-2">
+                  02 Category Match
+                </div>
+                <div className="px-4 py-2">03 Live Availability</div>
               </div>
 
               {/* Conversation & Structured Recommendation Output */}

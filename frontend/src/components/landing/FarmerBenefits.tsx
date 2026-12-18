@@ -25,9 +25,13 @@ export const FarmerBenefits: React.FC = () => {
       className="reveal-section border-t border-agri-border bg-white py-16 lg:py-24"
     >
       <div className="agri-container">
-        <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-14">
-          <div className="lg:col-span-6">
-            <div className="overflow-hidden rounded-xl border border-agri-border bg-agri-ivory-muted shadow-card">
+        <div className="grid items-center gap-12 lg:grid-cols-12 lg:gap-16">
+          <div className="relative lg:col-span-6">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-3 -left-3 hidden h-full w-full rounded-xl border border-agri-border-strong bg-agri-ivory lg:block"
+            />
+            <div className="relative overflow-hidden rounded-xl border border-agri-border-strong bg-agri-ivory-muted shadow-card">
               <div className="aspect-[4/3] w-full">
                 <img
                   src={landingMedia.farmerOperating}
@@ -37,6 +41,9 @@ export const FarmerBenefits: React.FC = () => {
                   className="h-full w-full object-cover"
                 />
               </div>
+              <div className="absolute bottom-4 left-4 rounded-md border border-white/40 bg-agri-forest/90 px-3.5 py-1.5 text-xs font-semibold tracking-wider text-agri-lime backdrop-blur-sm">
+                FOR FARMERS &amp; RENTERS
+              </div>
             </div>
           </div>
 
@@ -44,17 +51,17 @@ export const FarmerBenefits: React.FC = () => {
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-agri-secondary">
               For Farmers
             </p>
-            <h2 className="mt-3 font-display text-3xl font-bold leading-[1.15] tracking-tight text-agri-ink sm:text-4xl">
+            <h2 className="mt-3 font-display text-3xl font-bold leading-[1.14] tracking-tight text-agri-ink sm:text-4xl">
               Access the Equipment You Need. Without the Cost of Ownership.
             </h2>
 
-            <ul className="mt-8 space-y-3.5">
+            <ul className="mt-8 divide-y divide-agri-border border-y border-agri-border">
               {FARMER_BENEFITS.map((benefit) => (
                 <li
                   key={benefit}
-                  className="flex items-start gap-3 text-base text-agri-ink"
+                  className="flex items-center gap-3.5 py-3.5 text-base font-medium text-agri-ink"
                 >
-                  <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-agri-lime/40 text-agri-forest">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-agri-lime/45 text-agri-forest">
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                   <span>{benefit}</span>

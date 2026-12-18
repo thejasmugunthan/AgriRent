@@ -36,12 +36,12 @@ export const OwnerBenefits: React.FC = () => {
       className="reveal-section border-b border-agri-border bg-agri-ivory py-16 lg:py-24"
     >
       <div className="agri-container">
-        <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-14">
+        <div className="grid items-center gap-12 lg:grid-cols-12 lg:gap-16">
           <div className="order-2 lg:order-1 lg:col-span-6">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-agri-secondary">
               For Equipment Owners
             </p>
-            <h2 className="mt-3 font-display text-3xl font-bold leading-[1.15] tracking-tight text-agri-ink sm:text-4xl">
+            <h2 className="mt-3 font-display text-3xl font-bold leading-[1.14] tracking-tight text-agri-ink sm:text-4xl">
               Your Equipment Can Do More. Put It to Work.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-agri-muted sm:text-lg">
@@ -49,13 +49,13 @@ export const OwnerBenefits: React.FC = () => {
               reliable rental equipment.
             </p>
 
-            <ul className="mt-8 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <ul className="mt-8 grid grid-cols-1 border-t border-agri-border sm:grid-cols-2 sm:gap-x-6">
               {OWNER_BENEFITS.map((benefit) => (
                 <li
                   key={benefit}
-                  className="flex items-start gap-3 text-base text-agri-ink"
+                  className="flex items-center gap-3 border-b border-agri-border py-3.5 text-base font-medium text-agri-ink"
                 >
-                  <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-agri-forest text-white">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-agri-forest text-white">
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
                   <span>{benefit}</span>
@@ -71,8 +71,12 @@ export const OwnerBenefits: React.FC = () => {
             </div>
           </div>
 
-          <div className="order-1 lg:order-2 lg:col-span-6">
-            <div className="overflow-hidden rounded-xl border border-agri-border-strong bg-white shadow-card">
+          <div className="order-1 relative lg:order-2 lg:col-span-6">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-3 -right-3 hidden h-full w-full rounded-xl border border-agri-olive/35 bg-agri-lime/25 lg:block"
+            />
+            <div className="relative overflow-hidden rounded-xl border border-agri-border-strong bg-white shadow-card">
               <div className="aspect-[4/3] w-full">
                 <img
                   src={landingMedia.ownerDepot}
@@ -81,6 +85,9 @@ export const OwnerBenefits: React.FC = () => {
                   decoding="async"
                   className="h-full w-full object-cover"
                 />
+              </div>
+              <div className="absolute bottom-4 right-4 rounded-md border border-white/40 bg-agri-forest/90 px-3.5 py-1.5 text-xs font-semibold tracking-wider text-agri-lime backdrop-blur-sm">
+                FOR MACHINERY OWNERS
               </div>
             </div>
           </div>

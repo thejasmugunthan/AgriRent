@@ -73,7 +73,7 @@ export const Testimonials: React.FC = () => {
               {reviews.slice(0, 3).map((review) => (
                 <blockquote
                   key={review.reviewId}
-                  className="flex flex-col justify-between rounded-lg border border-agri-border bg-white p-7 shadow-subtle"
+                  className="flex flex-col justify-between rounded-xl border border-agri-border border-t-2 border-t-agri-forest bg-white p-7 shadow-subtle"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-3">
@@ -114,7 +114,7 @@ export const Testimonials: React.FC = () => {
               {PLATFORM_ADVANTAGES.map((item) => (
                 <article
                   key={item.title}
-                  className="flex flex-col justify-between rounded-lg border border-agri-border bg-white p-7"
+                  className="flex flex-col justify-between rounded-xl border border-agri-border border-l-4 border-l-agri-forest bg-white p-7 shadow-subtle"
                 >
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-agri-secondary">

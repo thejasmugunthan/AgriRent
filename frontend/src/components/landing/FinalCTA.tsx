@@ -21,7 +21,7 @@ export const FinalCTA: React.FC = () => {
         aria-hidden="true"
         loading="lazy"
         decoding="async"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25"
       />
       <div
         className="pointer-events-none absolute inset-0 bg-gradient-to-r from-agri-forest via-agri-forest/90 to-agri-forest/80"
@@ -29,7 +29,7 @@ export const FinalCTA: React.FC = () => {
       />
 
       <div className="agri-container relative z-10">
-        <div className="mx-auto max-w-3xl text-center">
+        <div className="mx-auto max-w-3xl rounded-2xl border border-white/15 bg-agri-forest/65 p-8 text-center backdrop-blur-md sm:p-12">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-agri-lime">
             Start With AgriRent
           </p>
