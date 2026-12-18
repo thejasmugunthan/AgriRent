@@ -2,218 +2,230 @@
 
 ## 1. Executive Summary
 
-AgriRent is an agricultural equipment rental marketplace connecting farmers (`Farmer`), equipment providers (`EquipmentOwner`), and platform operators (`Admin`, `Support`) across India, with specialized agricultural context for Karnataka, Tamil Nadu, and Kerala.
+AgriRent is an agricultural equipment rental marketplace connecting farmers (`Farmer`), equipment owners (`EquipmentOwner`), and platform operators (`Admin`, `Support`) across India, with specialized agricultural context for **Karnataka**, **Tamil Nadu**, and **Kerala** and multilingual voice support (`kn`, `ta`, `ml`, `en`).
 
-This document defines the target production architecture and documents the audit findings from the legacy prototype codebase so all engineering streams build against a single, verified blueprint.
+This document defines the target **Python FastAPI + SQLAlchemy 2.x + React 19 + TypeScript** production architecture and the **progressive coexistence model** that replaces the legacy Node.js/Express + MongoDB prototype (`Backend/server.js`) and standalone ML prototypes (`agrirent_ml/`, `frontend/back/`) without breaking active routes during migration.
 
 ### Related Architecture Specifications
 
 | Document | Owner | Scope |
 | :--- | :--- | :--- |
-| `docs/architecture.md` | Architect | System topology, legacy audit, backend/frontend/adapter architecture |
-| `docs/git-workflow.md` | Architect | Branch model, PR rules, commit standards, legacy cleanup branch plan |
-| `docs/development-roadmap.md` | Architect | Phases 1–19 implementation plan and 9-agent coordination plan |
-| `docs/database-schema-reference.md` | DB Engineer | Verified 30-table `AgriRentDB` schema across 8 SQL Server schemas |
-| `docs/database-integration.md` | DB Engineer | SQL Server TCP/IP setup, Prisma `db pull`, concurrency & locking |
-| `docs/sql/add-auth-token-tables.sql` | DB Engineer | Non-destructive DDL for `auth.EmailVerificationTokens` & `auth.PasswordResetTokens` |
-| `docs/api-conventions.md` | Backend & Security | `/api/v1` routes across 18 modules, envelopes, pagination, Zod errors |
-| `docs/authentication.md` | Backend & Security | JWT + refresh token family rotation, lockout, RBAC, email/reset flows |
-| `docs/security.md` | Backend & Security | Rate limiting, CORS/Helmet, HMAC webhooks, ownership & `core.AuditLogs` |
-| `docs/intelligent-system-architecture.md` | Intelligence Engineer | Rule-based recommendations, deterministic pricing, KA/TN/KL, weather, Gemini NL/assistant, voice |
+| `docs/architecture.md` | Architect (`@docs-arch`) | FastAPI target topology, coexistence with Express, WebSockets, adapters |
+| `docs/migration-plan.md` | Architect (`@docs-arch`) | Phase 1 audit report, Express-to-FastAPI mapping, 20-phase roadmap, 8-agent swarm plan, risks |
+| `docs/frontend-architecture.md` | Architect (`@docs-arch`) | Target `frontend/src/` structure, Vite proxy split, TanStack Query, HTTP/WS clients, 50-view migration map |
+| `docs/database-schema-reference.md` | DB Engineer (`@docs-db`) | Verified 30-table `AgriRentDB` schema across 8 schemas + SQLAlchemy 2.x model-to-table map |
+| `docs/database-integration.md` | DB Engineer (`@docs-db`) | `THEJAS\SQLEXPRESS` ODBC setup, SQLAlchemy `>=2.0.36` + `pyodbc`, pooling, `rowversion`, `UPDLOCK, HOLDLOCK` |
+| `docs/sql/add-auth-token-tables.sql` | DB Engineer (`@docs-db`) | Non-destructive DDL for pending `auth.EmailVerificationTokens` & `auth.PasswordResetTokens` |
+| `docs/api-contracts.md` | API & Security (`@docs-api-sec`) | `/api/v1` REST + `/api/v1/ws` contracts, Pydantic v2 envelopes, 422 errors, OpenAPI -> TypeScript |
+| `docs/authentication.md` | API & Security (`@docs-api-sec`) | `pwdlib` (Argon2id/bcrypt), JWT access tokens, `httpOnly` refresh rotation, lockout, RBAC |
+| `docs/security.md` | API & Security (`@docs-api-sec`) | CORS, rate limits, security headers, SQLi/IDOR protection, uploads, HMAC webhooks, `core.AuditLogs` |
+| `docs/intelligent-system.md` | Intelligence & Ops (`@docs-intel-ops`) | 7 intelligence modules (recommendations, deterministic pricing, KA/TN/KL, weather, NL search, assistant, voice) |
+| `docs/testing.md` | Intelligence & Ops (`@docs-intel-ops`) | Pytest + `httpx` + `pytest-asyncio` + rolled-back `AgriRentDB` tests + Vitest/Playwright strategy |
+| `docs/deployment.md` | Intelligence & Ops (`@docs-intel-ops`) | Backend/Frontend Dockerfiles, Compose, `.env` contracts, CI/CD, health probes, AWS deployment topology |
+| `docs/git-workflow.md` | Coordinator / Architect | Branch model (`main`, `develop`, `develop001`, `feature/*`), PR rules, commit standards |
 
 ---
 
-## 2. Legacy Prototype Audit Findings
+## 2. Target System Topology & Coexistence Model
 
-An inspection of the initial repository (`ee184816`) identified structural mismatches, security gaps, and non-production ML prototypes that must be replaced rather than patched incrementally:
-
-| Area | Observed Legacy State | Key Findings | Target Resolution |
-| :--- | :--- | :--- | :--- |
-| **Backend Runtime & DB** | `Backend/server.js`, `Backend/package.json`, `Backend/config/db.js`, `Backend/db_init.sql` | `Backend/package.json` declares `"AgriRent backend (Express + MySQL + Python ML)"` with `mysql2` and ships a MySQL DDL file (`Backend/db_init.sql`), yet `Backend/config/db.js` actually connects to MongoDB via `mongoose` (`MONGO_URL`). | Replace with Node.js + Express + TypeScript backed by SQL Server `AgriRentDB` (`THEJAS\SQLEXPRESS`) via Prisma ORM (`sqlserver` + `multiSchema`). |
-| **Authentication & Authz** | `Backend/middleware/authMiddleware.js`, `Backend/controllers/authController.js` | `authMiddleware.js` imports `jsonwebtoken` and `User` but **only checks whether a `Bearer` token string exists** (`if (!token) return 401; next();`) without calling `jwt.verify()`. `authController.js` falls back to `process.env.JWT_SECRET \|\| "secret"` with a 7-day static token and no refresh rotation or RBAC. | Implement verified short-lived JWT access tokens, `httpOnly` refresh token rotation (`auth.RefreshTokens`), lockout enforcement, and DB-backed RBAC (`Farmer`, `EquipmentOwner`, `Admin`, `Support`). |
-| **Frontend Stack** | `frontend/package.json`, `frontend/src/App.js`, `frontend/src/pages/*`, `frontend/src/Owner/*`, `frontend/src/Renter/*` | Create React App (`react-scripts` 5.0.1) with React 19.2.0, `react-router-dom` 7.9.5, Tailwind 3.4.1, and `lucide-react` 0.553.0, using untyped `.js`/`.jsx` files and per-page CSS files (`frontend/src/css/`). | Upgrade `frontend/` in-place to Vite + React 19 + TypeScript + React Router v7 + Tailwind CSS + shadcn/ui + Lucide React. |
-| **Client-Side Secrets / Weather** | `frontend/src/api/weatherApi.js` | Calls `https://api.openweathermap.org/data/2.5/weather` directly from the browser using `REACT_APP_OPENWEATHER_KEY`, exposing the API key and lacking forecast/caching. | Move OpenWeatherMap calls behind `/api/v1/weather` on the backend with server-side caching and source/timestamp attribution. |
-| **Legacy ML & Pricing** | `agrirent_ml/api.py`, `frontend/back/api.py`, `Backend/controllers/priceController.js`, `frontend/src/api/cropLogic.js`, `frontend/back/data/rentals_raw_150k.csv` | `agrirent_ml/api.py` runs hardcoded seasonal/multiplier pricing formulas while returning fabricated `"High"`/`"Medium"`/`"Low"` confidence labels. `frontend/back/` contains standalone Python scripts and 150k synthetic CSVs. `frontend/src/api/cropLogic.js` hardcodes 6 crops in browser JS. | Retire `agrirent_ml/` and `frontend/back/` in a dedicated post-Phase 1 cleanup branch. Consolidate deterministic pricing, rule-based recommendations, and KA/TN/KL crop intelligence into Express TypeScript services using `AgriRentDB` (`agri.*`). |
-| **Uploads & Socket.IO** | `Backend/server.js`, `Backend/uploads/` | `server.js` serves local `uploads/` directly and accepts unauthenticated Socket.IO `join-room` / `chat:message` events. | Authenticate Socket.IO handshakes with JWT, enforce participant checks via `communication.Conversations`, and abstract file storage behind an AWS S3 adapter with local-dev fallback. |
-
----
-
-## 3. Target System Architecture
-
-### 3.1 High-Level Component Diagram
+During migration, the Vite development server (`frontend/vite.config.ts` on `:3000`) splits API traffic between the new Python FastAPI backend (`:8000`) and the legacy Express server (`:5000`) until every module achieves verified parity:
 
 ```mermaid
 flowchart LR
-    Client["Web Client<br/>Vite + React 19 + TypeScript<br/>Tailwind + shadcn/ui"]
-    API["Express API Server (TypeScript)<br/>/api/v1 REST + Zod + RBAC<br/>+ Authenticated Socket.IO"]
-    DB[("SQL Server: AgriRentDB<br/>THEJAS\\SQLEXPRESS<br/>30 Tables / 8 Schemas")]
-    VoiceSvc["Optional Voice Bridge<br/>Python FastAPI (Phase 16)<br/>Offline STT/TTS only if needed"]
+    Browser["Web Client (:3000)<br/>Vite 8 + React 19 + TypeScript<br/>Tailwind + TanStack Query v5"]
 
-    subgraph Adapters["Server-Side External Service Adapters (with Local-Dev Fallbacks)"]
-        S3["Object Storage Adapter<br/>AWS S3 / Local FS"]
-        RZP["Payment Gateway Adapter<br/>Razorpay / Dev Mock"]
-        OWM["Weather Adapter<br/>OpenWeatherMap / Fallback"]
-        GEM["LLM Adapter<br/>Google Gemini API / Dev Stub"]
-        STT["Voice STT/TTS Adapter<br/>Cloud / Web Speech / FastAPI"]
+    subgraph Proxy["Vite Dev Proxy / Production Reverse Proxy"]
+        P1["/api/v1/* & /api/v1/ws"]
+        P2["/api/* & /uploads/* (Legacy)"]
     end
 
-    Client <-->|"HTTPS JSON (/api/v1) + WSS"| API
-    API <-->|"Prisma ORM (sqlserver + multiSchema)"| DB
-    API --> S3
-    API --> RZP
-    API --> OWM
-    API --> GEM
-    API --> STT
-    STT -.->|"Optional local audio bridge"| VoiceSvc
+    FastAPI["Python FastAPI Server (:8000)<br/>Backend/app/main.py<br/>Pydantic v2 + Native WebSockets"]
+    Express["Legacy Express Server (:5000)<br/>Backend/server.js (Coexistence Only)<br/>Retires after full parity"]
+
+    SQLDB[("SQL Server: AgriRentDB<br/>THEJAS\\SQLEXPRESS<br/>30 Tables / 8 Schemas")]
+    MongoDB[("Legacy MongoDB<br/>Retired at Cutover")]
+
+    subgraph Adapters["Server-Side External Service Adapters (Local-Dev Fallbacks Included)"]
+        S3["Storage Adapter<br/>AWS S3 / Local FS"]
+        RZP["Payment Adapter<br/>Razorpay / Dev Simulator"]
+        OWM["Weather Adapter<br/>OpenWeatherMap / Fallback"]
+        GEM["LLM Adapter<br/>Google Gemini / Deterministic Stub"]
+        VOICE["Voice Adapter<br/>STT/TTS (kn, ta, ml, en)"]
+    end
+
+    Browser --> Proxy
+    P1 -->|"REST JSON + WSS"| FastAPI
+    P2 -.->|"Unmigrated legacy routes only"| Express
+    FastAPI <-->|"SQLAlchemy >=2.0.36 + pyodbc"| SQLDB
+    Express -.->|"Mongoose (Legacy)"| MongoDB
+    FastAPI --> S3
+    FastAPI --> RZP
+    FastAPI --> OWM
+    FastAPI --> GEM
+    FastAPI --> VOICE
 ```
 
-### 3.2 Core Architectural Principles
+### Core Architectural Principles
 
-1. **Single Source of Truth Database (`AgriRentDB`)**: The existing SQL Server database on `THEJAS\SQLEXPRESS` is authoritative. Prisma connects using `provider = "sqlserver"` and `previewFeatures = ["multiSchema"]`. Schema updates flow via `prisma db pull` introspection only—`prisma db push` and `prisma migrate` are strictly prohibited to protect constraints, filtered unique indexes, and seeded reference data.
-2. **Modular Layered Monolith**: The Express TypeScript backend is organized into 18 domain modules, each following strict separation of concerns (`routes -> controllers -> services -> repositories`) with Zod schemas at the API boundary.
-3. **Server-Side Intelligence & Security**: All external API keys (OpenWeatherMap, Google Gemini, Razorpay, AWS S3) remain strictly server-side. No LLM generates raw SQL; NL search translates natural language into Zod-validated filter objects executed via parameterized Prisma queries.
-4. **Adapter-Driven External Dependencies**: Because live third-party credentials and AWS infrastructure are deferred during initial development, every external integration implements a clean TypeScript interface with a deterministic local-dev fallback adapter.
-5. **Explainable & Deterministic Economics**: Owner-configured `RentalPricePerDay`, `SecurityDeposit`, duration, `booking.BookingCharges`, and verified tax config drive all pricing calculations—no black-box ML pricing or fabricated confidence scores.
-
----
-
-## 4. Database Architecture (`AgriRentDB`)
-
-`AgriRentDB` contains **30 tables across 8 schemas** (`317` columns, `49` foreign keys, `77` CHECK constraints) on SQL Server (`THEJAS\SQLEXPRESS`, Windows Authentication).
-
-| Schema | Tables | Purpose & Key Entities |
-| :--- | :--- | :--- |
-| **`auth`** | `Users`, `Roles`, `UserRoles`, `RefreshTokens` *(+ pending `EmailVerificationTokens`, `PasswordResetTokens` via `docs/sql/add-auth-token-tables.sql`)* | Identity, bcrypt/argon2 password hashes, lockout state, RBAC roles (`Farmer`, `EquipmentOwner`, `Admin`, `Support`), token family rotation. |
-| **`core`** | `States` (36 seeded), `Districts` (233 seeded), `Addresses`, `AuditLogs` | Geographic hierarchy, user/equipment addresses, immutable security/mutation audit trail. |
-| **`market`** | `EquipmentCategories` (17 seeded), `Equipment`, `EquipmentImages`, `EquipmentAvailabilityBlocks`, `OwnerDocuments` | Equipment catalog, primary-image filtered index (`UX_EquipmentImages_Primary`), calendar blocks, KYC/owner verification documents. |
-| **`agri`** | `Crops` (17 seeded), `CropOperations` (138 seeded), `OperationEquipmentCategories` (341 seeded) | Curated crop-operation-equipment taxonomy powering explainable equipment recommendations and KA/TN/KL seasonal guidance. |
-| **`booking`** | `Bookings`, `BookingStatusHistory`, `BookingCharges` | Rental lifecycle, itemized charges, cancellation status/reason tracking, and `UPDLOCK, HOLDLOCK` transactional booking conflict prevention. |
-| **`billing`** | `PaymentOrders`, `PaymentTransactions`, `PaymentWebhookEvents`, `Refunds` | Razorpay order/payment tracking, webhook idempotency (`UX_PaymentTransactions_ProviderTransaction`), and refund records. |
-| **`communication`** | `Conversations`, `ConversationParticipants`, `Messages`, `Notifications` | Real-time buyer/owner/support threads, participant membership, and multi-channel notification records. |
-| **`engagement`** | `Reviews`, `Disputes`, `SavedEquipment` | Verified renter reviews, structured dispute workflows, and saved equipment listings. |
-
-> [!IMPORTANT]
-> Exact column names, data types, constraints, and `rowversion` concurrency rules for all 30 tables are verified directly against `sys.*` catalogs in [`docs/database-schema-reference.md`](./database-schema-reference.md) and [`docs/database-integration.md`](./database-integration.md).
+1. **Authoritative Database (`AgriRentDB`)**: The existing SQL Server database on `THEJAS\SQLEXPRESS` (**30 tables across 8 schemas**) is the single source of truth. SQLAlchemy 2.x maps explicitly to existing tables and columns. **Never** call `Base.metadata.create_all()`, rename columns, or run destructive migrations against `AgriRentDB`.
+2. **Progressive Coexistence (`:8000` alongside `:5000`)**: `Backend/server.js` remains intact inside `Backend/` on `:5000` while `Backend/app/` is built on `:8000`. Legacy Express routes (`/api/auth`, `/api/machines`, `/api/rentals`, `/api/chat`, `/api/price`, `/api/upload`) and legacy ML services (`agrirent_ml/`, `frontend/back/`) are retired only after every target module reaches verified `/api/v1` parity.
+3. **Strict Layer Separation**: FastAPI routers (`api/v1` or module routers) handle HTTP/WebSocket transport and Pydantic v2 validation; services enforce business rules, ownership, transactions, and external adapter calls; repositories encapsulate SQLAlchemy 2.x queries and SQL Server locking primitives.
+4. **Server-Side Secrets & Intelligence**: External keys (OpenWeatherMap, Google Gemini, Razorpay, AWS S3) never enter the browser bundle. No LLM generates raw SQL; Natural Language Search extracts a strict Pydantic v2 filter object translated into parameterized SQLAlchemy queries.
+5. **Deterministic Pricing & Explainable Recommendations**: Owner-configured `RentalPricePerDay`, duration, `SecurityDeposit`, `booking.BookingCharges`, and configured tax rules determine all pricing—replacing the retired `agrirent_ml/` and `frontend/back/` heuristic/synthetic ML models.
 
 ---
 
-## 5. Backend Architecture (Node.js + Express + TypeScript)
+## 3. Python FastAPI Backend Architecture (`Backend/app/`)
 
-### 5.1 Layered Module Pattern
+### 3.1 Target Directory Layout
 
-The backend exposes versioned REST endpoints under `/api/v1/*` alongside an authenticated Socket.IO server sharing the HTTP listener. Every domain module adheres to the following directory structure:
+The new backend lives inside `Backend/app/` with a Python virtual environment (`Backend/.venv`) targeting `sqlalchemy>=2.0.36` (avoiding SQL Server 2025 version warning `SAWarning: Unrecognized server version info '17.0.1000.7'` seen on `2.0.29`), `pyodbc>=5.3.0`, `fastapi`, `uvicorn[standard]`, `pydantic-settings`, `pwdlib`, and `python-jose`:
 
 ```text
-backend/
-├── prisma/
-│   └── schema.prisma            # Generated strictly via `prisma db pull`
-├── src/
-│   ├── config/                  # Env validation (Zod), Prisma client, logger, CORS
-│   ├── adapters/                # Storage (S3/local), Payment (Razorpay/mock), Weather, Gemini, Voice
-│   ├── middleware/              # auth (JWT verify), rbac, validate (Zod), rateLimit, audit, errorHandler
-│   ├── sockets/                 # Socket.IO auth handshake, room authorization, event handlers
-│   ├── types/                   # Shared Express Request extensions, pagination, API envelopes
-│   ├── utils/                   # Crypto hashing, date ranges, decimal money math, error classes
-│   └── modules/
-│       └── <module>/
-│           ├── <module>.routes.ts
-│           ├── <module>.controller.ts
-│           ├── <module>.service.ts
-│           ├── <module>.repository.ts
-│           └── <module>.validator.ts
-├── app.ts
-└── server.ts
+Backend/
+├── .venv/                         # Isolated Python runtime (sqlalchemy>=2.0.36, pyodbc, fastapi)
+├── pyproject.toml                 # Python dependencies, ruff/mypy/pytest config
+├── Dockerfile                     # Production Uvicorn/Gunicorn container
+├── app/
+│   ├── main.py                    # FastAPI app factory, lifespan, middleware, router mounting
+│   ├── core/
+│   │   ├── config.py              # pydantic-settings typed configuration & adapter toggles
+│   │   ├── database.py            # SQLAlchemy 2.x Engine (QueuePool, pyodbc), SessionLocal, Base
+│   │   ├── logging.py             # Structured JSON logging + X-Request-Id contextvar
+│   │   ├── security.py            # Argon2id/bcrypt pwdlib context, JWT encode/decode, HMAC helpers
+│   │   └── exceptions.py          # Domain exceptions -> standardized JSON error responses
+│   ├── api/
+│   │   └── v1/
+│   │       ├── router.py          # Aggregates all /api/v1 module routers + /api/v1/health + /api/v1/ws
+│   │       └── health.py          # GET /api/v1/health (liveness) & GET /api/v1/health/db (SQL check)
+│   ├── dependencies/
+│   │   ├── auth.py                # get_current_user, require_roles(...), optional_current_user
+│   │   ├── db.py                  # get_db() session generator with rollback on exception
+│   │   └── pagination.py          # Shared page/page_size query dependency & sort validation
+│   ├── middleware/
+│   │   ├── request_id.py          # X-Request-Id / X-Correlation-Id propagation
+│   │   ├── security_headers.py    # HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy
+│   │   ├── rate_limit.py          # Endpoint-tiered rate limiting (auth, search, webhooks, LLM)
+│   │   └── audit.py               # Request metadata capture for core.AuditLogs
+│   ├── models/                    # SQLAlchemy 2.x Declarative ORM mapped to AgriRentDB [schema].[Table]
+│   │   ├── auth.py                # auth.Users, auth.Roles, auth.UserRoles, auth.RefreshTokens
+│   │   ├── core.py                # core.States, core.Districts, core.Addresses, core.AuditLogs
+│   │   ├── market.py              # market.{EquipmentCategories,Equipment,EquipmentImages,EquipmentAvailabilityBlocks,OwnerDocuments}
+│   │   ├── agri.py                # agri.{Crops,CropOperations,OperationEquipmentCategories}
+│   │   ├── booking.py             # booking.{Bookings,BookingStatusHistory,BookingCharges}
+│   │   ├── billing.py             # billing.{PaymentOrders,PaymentTransactions,PaymentWebhookEvents,Refunds}
+│   │   ├── communication.py       # communication.{Conversations,ConversationParticipants,Messages,Notifications}
+│   │   └── engagement.py          # engagement.{Reviews,Disputes,SavedEquipment}
+│   ├── schemas/                   # Shared Pydantic v2 envelopes, pagination, error models
+│   ├── repositories/              # Base CRUD / SQL Server lock helpers (UPDLOCK, HOLDLOCK, RowVersion)
+│   ├── services/                  # Cross-cutting adapters & shared domain services
+│   │   └── adapters/              # StorageAdapter, PaymentAdapter, WeatherAdapter, LlmAdapter, VoiceAdapter
+│   ├── utils/                     # Money Decimal math, date overlap checks, magic-byte file validators
+│   └── modules/                   # 15 domain modules (router + service + repository + schemas per module)
+│       ├── auth/                  # Registration, login, refresh rotation, lockout, RBAC
+│       ├── users/                 # User profile, saved addresses (core.Addresses), KYC docs
+│       ├── equipment/             # Catalog search, owner CRUD, S3 images, saved equipment
+│       ├── categories/            # 17 EquipmentCategories + hierarchy metadata
+│       ├── availability/          # EquipmentAvailabilityBlocks & calendar conflict queries
+│       ├── bookings/              # Deterministic quotes, UPDLOCK/HOLDLOCK booking creation, state machine
+│       ├── payments/              # Razorpay orders, verification, idempotent HMAC webhook ingestion
+│       ├── refunds/               # Cancellation/dispute refunds (billing.Refunds)
+│       ├── messaging/             # Conversations, participants, messages + WebSocket hub
+│       ├── notifications/         # Persistent in-app notifications + real-time push
+│       ├── reviews/               # Verified post-booking reviews (engagement.Reviews)
+│       ├── disputes/              # Dispute lifecycle & evidence (engagement.Disputes)
+│       ├── agriculture/           # Crops (17), operations (138), category mappings (341), KA/TN/KL context
+│       ├── intelligence/          # 10-step recommender, cost intelligence, weather, NL search, assistant, voice
+│       └── admin/                 # User/KYC verification, moderation, taxonomy, audit logs, reports
+├── tests/                         # Pytest + httpx AsyncClient + rolled-back AgriRentDB integration suite
+├── server.js                      # Legacy Express server (:5000) kept intact until parity cutover
+├── routes/, controllers/, models/ # Legacy Express/Mongo files (retired post-parity)
+└── uploads/                       # Legacy local uploads (retired post-parity)
 ```
 
-### 5.2 The 18 Backend Modules
+### 3.2 Domain Modules & `AgriRentDB` Schema Mapping
 
-| # | Module | Primary Schemas | Responsibilities |
+| # | Module (`Backend/app/modules/`) | `AgriRentDB` Schemas & Tables | Core Responsibilities |
+| :---: | :--- | :--- | :--- |
+| 1 | `auth` | `auth.{Users, Roles, UserRoles, RefreshTokens}` *(+ pending token tables)* | Registration, login, `pwdlib` hashing, JWT access tokens, `httpOnly` refresh rotation (`TokenFamilyId`), lockout, audit events. |
+| 2 | `users` | `auth.Users`, `core.Addresses`, `market.OwnerDocuments` | Current profile (`/users/me`), address book CRUD, owner KYC document submission. |
+| 3 | `equipment` | `market.{Equipment, EquipmentImages}`, `engagement.SavedEquipment` | Public filtered catalog, owner-only CRUD, primary image index (`UX_EquipmentImages_Primary`), `RowVersion` optimistic concurrency. |
+| 4 | `categories` | `market.EquipmentCategories` | Public read of 17 seeded categories + admin taxonomy management. |
+| 5 | `availability` | `market.EquipmentAvailabilityBlocks`, `booking.Bookings` | Maintenance/owner blackout blocks and merged calendar availability windows. |
+| 6 | `bookings` | `booking.{Bookings, BookingStatusHistory, BookingCharges}` | Deterministic quote calculation, `Idempotency-Key`, `UPDLOCK, HOLDLOCK` double-booking prevention, state transitions. |
+| 7 | `payments` | `billing.{PaymentOrders, PaymentTransactions, PaymentWebhookEvents}` | Razorpay order creation, signature verification, idempotent webhook processing. |
+| 8 | `refunds` | `billing.Refunds`, `booking.Bookings` | Refund policy calculation, initiation via `PaymentAdapter`, refund status tracking. |
+| 9 | `messaging` | `communication.{Conversations, ConversationParticipants, Messages}` | Participant-authorized threads, REST history/send, and real-time `/api/v1/ws` delivery. |
+| 10 | `notifications` | `communication.Notifications` | Persistent notifications, unread count (`IX_Notifications_User_Unread`), WebSocket push. |
+| 11 | `reviews` | `engagement.Reviews`, `booking.Bookings` | Post-completion verified renter reviews (`Reviews`), equipment rating aggregation. |
+| 12 | `disputes` | `engagement.Disputes`, `booking.Bookings` | Dispute filing, evidence attachments, Support/Admin investigation & resolution. |
+| 13 | `agriculture` | `agri.{Crops, CropOperations, OperationEquipmentCategories}`, `core.{States, Districts}` | Crop-operation taxonomy (17 / 138 / 341 rows) and Karnataka/Tamil Nadu/Kerala regional guidance. |
+| 14 | `intelligence` | `agri.*`, `market.*`, `booking.*`, `core.*` | 10-step explainable recommender, cost calculator, OpenWeatherMap proxy, Gemini NL search & assistant, `kn`/`ta`/`ml`/`en` voice adapter. |
+| 15 | `admin` | All 8 schemas + `core.AuditLogs` | Owner KYC approval, listing moderation, platform analytics, immutable `core.AuditLogs` queries. |
+
+---
+
+## 4. Native FastAPI WebSocket Architecture (`/api/v1/ws`)
+
+The legacy `Backend/server.js` runs an unauthenticated Socket.IO listener allowing any client to emit `join-room` or `chat:message`. FastAPI replaces this with a native ASGI WebSocket gateway mounted at `/api/v1/ws`:
+
+```mermaid
+sequenceDiagram
+    participant UI as React Client (useWebSocket)
+    participant WS as FastAPI /api/v1/ws
+    participant Auth as JWT & Participant Guard
+    participant DB as AgriRentDB (communication.*)
+
+    UI->>WS: WebSocket Connect (/api/v1/ws) + Bearer / First-Frame Auth
+    WS->>Auth: Validate JWT access token & extract UserId + Roles
+    Auth-->>WS: Verified principal (or close 4401)
+    WS->>WS: Register socket in user:{UserId} channel
+    UI->>WS: {"type": "conversation.join", "conversationId": 42}
+    WS->>DB: Check communication.ConversationParticipants (or Admin/Support)
+    DB-->>WS: Authorized
+    UI->>WS: {"type": "message.send", "conversationId": 42, "body": "..."}
+    WS->>DB: Persist to communication.Messages first
+    DB-->>WS: Saved MessageId + CreatedAt
+    WS-->>UI: Broadcast message.created to conversation:42 subscribers
+```
+
+- **Connection Manager (`Backend/app/modules/messaging/ws_manager.py`)**: Tracks active `WebSocket` connections by `user_id` and `conversation_id` rooms; closes unauthorized handshakes with WebSocket close code `4401`/`4403`.
+- **Persistence Before Broadcast**: Incoming chat frames validate against Pydantic v2 schemas and commit to `communication.Messages` before fanning out to room participants.
+- **Multi-Worker Scaling Note**: Single-instance in-memory room registry handles local and single-node deployments; horizontal scaling across multiple Uvicorn workers uses a Redis pub/sub fan-out adapter behind the same `ConnectionManager` interface.
+
+---
+
+## 5. External Service Adapter Architecture
+
+All third-party integrations reside behind typed Python `Protocol` / ABC interfaces in `Backend/app/services/adapters/`, selected via `pydantic-settings` environment flags so local development and automated `pytest` runs require zero live external keys:
+
+| Adapter Interface | Production Provider | Local-Dev / Test Fallback | Key Guardrails |
 | :--- | :--- | :--- | :--- |
-| 1 | `auth` | `auth` | Registration, login, JWT access tokens, refresh token rotation (`TokenFamilyId`), lockout, email verification & password reset. |
-| 2 | `users` | `auth`, `core`, `market` | Current user profile, saved addresses (`core.Addresses`), owner onboarding/KYC documents (`market.OwnerDocuments`). |
-| 3 | `equipment` | `market`, `core` | CRUD for equipment listings, images (`market.EquipmentImages` via S3/local), public search & filtering, owner ownership checks. |
-| 4 | `categories` | `market` | Read/admin management of the 17 `market.EquipmentCategories` and category metadata. |
-| 5 | `availability` | `market`, `booking` | Owner maintenance/unavailable blocks (`market.EquipmentAvailabilityBlocks`) and calendar conflict checks. |
-| 6 | `bookings` | `booking`, `market` | Booking quote, transactional creation (`UPDLOCK, HOLDLOCK`), status state machine (`BookingStatusHistory`), cancellations. |
-| 7 | `payments` | `billing`, `booking` | Razorpay order creation (`billing.PaymentOrders`), payment verification (`billing.PaymentTransactions`), HMAC webhook ingestion (`billing.PaymentWebhookEvents`). |
-| 8 | `refunds` | `billing`, `booking` | Cancellation/dispute refund calculation, initiation, status tracking (`billing.Refunds`). |
-| 9 | `intelligence` | `agri`, `market`, `booking` | 10-step explainable equipment recommendation engine and deterministic rental price breakdown service. |
-| 10 | `agriculture` | `agri`, `core` | Crops (17), crop operations (138), category mappings (341), and KA/TN/KL regional seasonal context. |
-| 11 | `weather` | `core` | Server-side OpenWeatherMap integration, pincode/district weather & forecast caching, agricultural scheduling advisories. |
-| 12 | `assistant` | `agri`, `market`, `booking` | Server-side Google Gemini tool-calling assistant with strict Zod tool validation and factual/contextual grounding. |
-| 13 | `voice` | `agri`, `market` | Multilingual STT -> intent -> response -> TTS pipeline supporting `kn`, `ta`, `ml`, `en` (with optional FastAPI bridge if offline STT/TTS is needed). |
-| 14 | `messaging` | `communication` | Participant-authorized conversation threads (`Conversations`, `ConversationParticipants`, `Messages`) + Socket.IO real-time delivery. |
-| 15 | `notifications` | `communication` | Persistent in-app notifications (`communication.Notifications`), read/unread state, and Socket.IO push events. |
-| 16 | `reviews` | `engagement`, `booking` | Verified post-booking equipment & owner ratings/reviews (`engagement.Reviews`). |
-| 17 | `disputes` | `engagement`, `booking` | Dispute filing, evidence handling, admin/support investigation, and resolution (`engagement.Disputes`). |
-| 18 | `admin` | All schemas | User/owner verification, listing moderation, platform analytics, reference taxonomy management, and `core.AuditLogs` viewer. |
-
-### 5.3 Real-Time Socket.IO Architecture
-
-- **Handshake Authentication**: Clients pass the JWT access token in `socket.handshake.auth.token`; unauthenticated connections are rejected before joining any namespace or room.
-- **Room Authorization**: Joining `conversation:<conversationId>` verifies membership in `communication.ConversationParticipants` against `req.user.userId` (or `Admin`/`Support` role). Joining `user:<userId>` delivers personal `notification:new` and booking status events.
-- **Persistence First**: Messages are validated with Zod and persisted to `communication.Messages` before being emitted to room subscribers.
+| **`StorageAdapter`** | AWS S3 (`boto3` presigned PUT/GET URLs) | Local validated disk adapter (signed/scoped route, outside legacy `Backend/uploads`) | Magic-byte + MIME allowlist (`image/jpeg`, `image/png`, `image/webp`, `application/pdf`), max size limits, metadata in `market.EquipmentImages` / `OwnerDocuments`. |
+| **`PaymentAdapter`** | Razorpay Orders, Payments, Refunds & HMAC-SHA256 Webhooks | Deterministic `rzp_dev_*` simulator with signed test webhook payloads | `billing.PaymentWebhookEvents` idempotency and `UX_PaymentTransactions_ProviderTransaction` uniqueness. |
+| **`WeatherAdapter`** | OpenWeatherMap Current + 5-day Forecast via `httpx` | Cached regional fallback (`source: "dev-fallback"`) | Server-side API key only; every payload carries `source` and `fetched_at` UTC attribution. |
+| **`LlmAdapter`** | Google Gemini API (structured JSON extraction & tool calling) | Deterministic rule-based keyword parser / grounded stub | Strict Pydantic v2 validation on extracted search filters & tool args; **never** generates raw SQL. |
+| **`VoiceAdapter`** | Cloud Multilingual STT/TTS (Sarvam / Google Cloud) | Browser Web Speech API hint + server-side text intent passthrough | Supports `kn`, `ta`, `ml`, `en`; explicitly reports degraded audio capabilities when offline. |
 
 ---
 
-## 6. Frontend Architecture (Vite + React 19 + TypeScript)
+## 6. Frontend Target Architecture Summary
 
-### 6.1 Stack & In-Place Upgrade Strategy
+The frontend (`frontend/`) is already running **Vite 8.4.4 + React 19 + TypeScript 7 + Tailwind CSS 3.4 + TanStack Query v5 (`@tanstack/react-query`)** on branch `develop` (`ca055886`). Remaining work progressively migrates the 18 legacy `.jsx` pages and per-page `src/css/*.css` files into modular feature slices under `frontend/src/{app,assets,components,features,pages,services,hooks,store,types,utils,styles}`:
 
-The existing `frontend/` workspace (CRA `react-scripts` 5.0.1) is upgraded **in-place** to preserve the folder continuity while modernizing tooling and type safety:
+- **Proxy Split (`frontend/vite.config.ts`)**: `/api/v1` (REST & WebSockets) -> `http://localhost:8000` (FastAPI); `/api` and `/uploads` -> `http://localhost:5000` (legacy Express during coexistence).
+- **Typed HTTP & Query Layer**: Centralized `httpClient` with `httpOnly` cookie refresh rotation, `AbortController` cancellation, bounded timeouts, safe idempotent retries, and TanStack Query key factories.
+- **Role Portals**: **17 Farmer views**, **18 Owner views**, and **15 Admin views** (plus public marketplace, intelligent search, info pages, and auth flows) guarded by `<ProtectedRoute />` and authoritative backend RBAC.
 
-- **Build Tool**: Vite + `@vitejs/plugin-react` (replacing `react-scripts`).
-- **Core UI**: React 19, TypeScript (`strict: true`), React Router v7 (`react-router-dom`), Tailwind CSS, **shadcn/ui** (Radix primitives), and **Lucide React**.
-- **Server State & Forms**: TanStack Query (API caching/invalidation), React Hook Form + Zod (matching backend DTO schemas), Socket.IO Client (`socket.io-client`).
-- **Styling**: Design tokens in `src/styles/tokens.css` + Tailwind theme configuration, replacing legacy per-page `.css` files (`frontend/src/css/*`).
-
-### 6.2 Page Inventory & Route Architecture (64 Views)
-
-| Portal | Scope & Route Prefix | Page Count & Coverage |
-| :--- | :--- | :--- |
-| **Public & Auth** | `/`, `/equipment`, `/login`, `/register`, `/verify-email`, `/reset-password` | **13-section Public Landing Page** (hero, search bar, crop/operation finder, featured categories, KA/TN/KL seasonal highlights, how-it-works, owner value prop, pricing transparency, weather advisory preview, AI assistant/voice preview, testimonials, FAQ, footer) + public marketplace browse/detail + auth flows. |
-| **Farmer Portal** | `/farmer/*` | **18 Farmer pages**: Dashboard, Browse/NL Search, Equipment Detail, Crop-Operation Recommender, Price & Quote Calculator, Booking Checkout, My Bookings, Booking Detail/Tracking, Payments & Invoices, Refunds, Saved Equipment, Weather & Crop Advisory, AI Assistant, Voice Assistant (`kn`/`ta`/`ml`/`en`), Messages, Notifications, Reviews, Disputes & Profile/Addresses. |
-| **Owner Portal** | `/owner/*` | **18 Owner pages**: Dashboard, Fleet List, Add Equipment, Edit Equipment, Availability Calendar & Blocks, Equipment Images & Specs, Incoming Booking Requests, Active Rentals, Completed Rentals, Earnings Overview, Payouts, Price Intelligence Guidance, Owner Analytics, Messages, Notifications, Reviews Received, Disputes, KYC/Documents & Profile. |
-| **Admin & Support Portal** | `/admin/*` | **15 Admin pages**: Executive Dashboard, User Management, Owner Verification Queue, Equipment Moderation, Categories & Agri Taxonomy, Bookings Monitor, Payments & Webhooks, Refunds & Payouts, Dispute Resolution Center, Reviews Moderation, Weather/Intelligence Health, Audit Logs (`core.AuditLogs`), Platform Configuration, Support Tickets/Messages, Platform Reports. |
-
-### 6.3 Role-Based Route Guards
-
-Routes are wrapped in `<ProtectedRoute allowedRoles={[...]} />` backed by verified `/api/v1/auth/me` session hydration. Role enforcement in React Router is purely UX convenience; authoritative RBAC is enforced on every `/api/v1/*` endpoint.
+Full frontend specifications are maintained in [`docs/frontend-architecture.md`](./frontend-architecture.md).
 
 ---
 
-## 7. External Service Adapter Architecture
+## 7. Cross-Cutting Reliability & Security Controls
 
-All third-party integrations are defined as TypeScript interfaces in `backend/src/adapters/` and selected via environment configuration so local development and automated tests run cleanly without live keys:
-
-| Adapter Interface | Production Provider | Local-Dev Fallback Adapter | Key Guardrails |
-| :--- | :--- | :--- | :--- |
-| `StorageAdapter` | AWS S3 (presigned PUT/GET URLs) | Local disk storage (`/uploads` served via signed/validated route) | Strict MIME allowlist, file size limits, DB metadata in `market.EquipmentImages` / `OwnerDocuments`. |
-| `PaymentAdapter` | Razorpay Orders, Refunds & HMAC Webhooks | Deterministic local-dev simulator (`rzp_dev_*` mock orders & signed test webhooks) | Idempotency via `billing.PaymentWebhookEvents` and `UX_PaymentTransactions_ProviderTransaction`. |
-| `WeatherAdapter` | OpenWeatherMap Current + 5-day Forecast API | Cached/static regional sample provider with `source: "dev-fallback"` | Server-side only; always returns `fetchedAt` timestamp and `source` attribution. |
-| `LlmAdapter` | Google Gemini API (structured JSON + tool calling) | Deterministic rule-based parser / canned response stub | Strict Zod validation on structured filter extraction & tool arguments; no raw SQL generation. |
-| `VoiceAdapter` | Cloud STT/TTS (Google/Sarvam) or optional Python FastAPI offline bridge | Web Speech API client fallback + server-side text intent passthrough | Supports `kn`, `ta`, `ml`, `en`; explicitly reports degraded/unsupported audio modes. |
-
----
-
-## 8. Intelligence & Agri-Context Boundary
-
-Intelligence capabilities are consolidated in the Express TypeScript backend (`intelligence`, `agriculture`, `weather`, `assistant`, `voice` modules) rather than maintaining `agrirent_ml/` or `frontend/back/`:
-
-- **Rule-Based Recommendations**: 10-step explainable pipeline joining `agri.Crops` (17), `agri.CropOperations` (138), and `agri.OperationEquipmentCategories` (341) with live `market.Equipment` availability, location, and farmer budget.
-- **Deterministic Pricing**: Exact calculation from owner `RentalPricePerDay`, duration, `SecurityDeposit`, `booking.BookingCharges`, and verified tax settings—never modifying owner rates or fabricating confidence scores.
-- **Regional Context (KA/TN/KL)**: Explicit crop/season knowledge with transparent disclosure when district-level data is absent.
-- **Optional Python FastAPI Service**: Excluded from Phase 1–15; introduced in Phase 16 **only** if offline multilingual STT/TTS processing cannot run natively in Node.js or via cloud/browser APIs.
-
-Detailed specifications are maintained in [`docs/intelligent-system-architecture.md`](./intelligent-system-architecture.md).
-
----
-
-## 9. Cross-Cutting Concerns
-
-- **Error Handling & Observability**: Structured JSON logging (correlation IDs per request), centralized Express error middleware mapping Zod validation errors (`400`/`422`), auth failures (`401`/`403`), concurrency conflicts (`409`), and unhandled faults (`500`).
-- **Concurrency & Idempotency**:
-  - Booking creation locks equipment rows using SQL Server `WITH (UPDLOCK, HOLDLOCK)` inside Prisma `$transaction`.
-  - Equipment/user updates check `RowVersion` (`rowversion`/`timestamp`) to prevent lost updates.
-  - Payment and booking creation endpoints support `Idempotency-Key` headers.
-- **Auditability**: Security events (`LOGIN`, `LOGOUT`, `SECURITY`) and critical mutations (`INSERT`, `UPDATE`, `DELETE`) write structured before/after JSON snapshots to `core.AuditLogs`.
+1. **Error Envelope & OpenAPI**: FastAPI automatically generates OpenAPI 3.1 (`/api/v1/openapi.json` and `/api/v1/docs`) from Pydantic v2 models; centralized exception handlers normalize validation errors (`422`), auth failures (`401`/`403`), concurrency conflicts (`409`), and server faults (`500`).
+2. **Concurrency & Locking**:
+   - Booking overlap checks run inside SQLAlchemy transactions with SQL Server `WITH (UPDLOCK, HOLDLOCK)` table hints to prevent double-booking races.
+   - Mutable entities (`market.Equipment`, `auth.Users`, `booking.Bookings`, `auth.RefreshTokens`, etc.) enforce optimistic concurrency using `RowVersion` (`BINARY(8)` / `rowversion`).
+   - Mutating financial/booking endpoints accept `Idempotency-Key`.
+3. **Immutable Audit Trail**: Authentication events, role changes, KYC approvals, payment webhooks, and booking/equipment mutations write structured snapshots with `CorrelationId` (`X-Request-Id`) to `core.AuditLogs`.
