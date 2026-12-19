@@ -1,0 +1,58 @@
+name: Deploy AgriRent Backend to AWS Lambda
+
+'on':
+  push:
+    branches:
+      - main
+    paths:
+      - 'Backend/**'
+      - '.github/workflows/deploy-lambda.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  build:
+    name: Build Lambda deployment package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Upgrade pip
+        run: |
+          python -m pip install --upgrade pip
+
+      - name: Install backend dependencies
+        working-directory: Backend
+        run: |
+          mkdir -p package
+          pip install -r requirements.txt -t package/
+
+      - name: Verify installed dependencies
+        working-directory: Backend
+        run: |
+          test -d package
+          python -c "import os; print('Installed packages:', len(os.listdir('package')))"
+
+      - name: Copy application files
+        working-directory: Backend
+        run: |
+          cp lambda_handler.py package/
+          cp -r app package/
+
+      - name: Create deployment ZIP
+        working-directory: Backend
+        run: |
+          cd package
+          zip -r ../deployment.zip .
+          cd ..
+          ls -lh deployment.zip
