@@ -1,63 +1,58 @@
-name: Deploy AgriRent FastAPI to AWS Lambda
+name: Deploy AgriRent Backend to AWS Lambda
 
-on:
+'on':
   push:
     branches:
       - main
-      - develop003
     paths:
-      - "backend/**"
-      - ".github/workflows/deploy-lambda.yml"
+      - 'Backend/**'
+      - '.github/workflows/deploy-lambda.yml'
 
   workflow_dispatch:
 
 permissions:
-  id-token: write
   contents: read
-
+  id-token: write
 jobs:
-  deploy:
-    name: Build and Deploy
+  build:
+    name: Build Lambda deployment package
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
+          python-version: '3.11'
 
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Build, tag, and push Docker image to ECR
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-          IMAGE_TAG: ${{ github.sha }}
+      - name: Upgrade pip
         run: |
-          docker build \
-            --platform linux/amd64 \
-            --provenance=false \
-            -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
-            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" \
-            ./backend
-          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          python -m pip install --upgrade pip
 
-      - name: Deploy image to AWS Lambda
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-          IMAGE_TAG: ${{ github.sha }}
-          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+      - name: Install backend dependencies
+        working-directory: Backend
         run: |
-          aws lambda update-function-code \
-            --function-name "$LAMBDA_FUNCTION_NAME" \
-            --image-uri "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          aws lambda wait function-updated \
-            --function-name "$LAMBDA_FUNCTION_NAME"
+          mkdir -p package
+          pip install -r requirements.txt -t package/
+
+      - name: Verify installed dependencies
+        working-directory: Backend
+        run: |
+          test -d package
+          python -c "import os; print('Installed packages:', len(os.listdir('package')))"
+
+      - name: Copy application files
+        working-directory: Backend
+        run: |
+          cp lambda_handler.py package/
+          cp -r app package/
+
+      - name: Create deployment ZIP
+        working-directory: Backend
+        run: |
+          cd package
+          zip -r ../deployment.zip .
+          cd ..
+          ls -lh deployment.zip
