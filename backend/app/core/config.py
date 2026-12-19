@@ -4,8 +4,10 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote_plus
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_JWT_SECRET_PLACEHOLDER = "dev-only-change-before-production-minimum-32-chars"
 
 
 class Settings(BaseSettings):
@@ -41,16 +43,30 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=5, le=120)
     DB_POOL_RECYCLE: int = Field(default=1800, ge=60)
     DB_ECHO: bool = False
+    # Use NullPool on AWS Lambda to avoid stale pooled connections across execution freezes
+    DB_USE_NULL_POOL: bool = False
 
     # JWT / Auth (override via environment in staging/production)
-    JWT_SECRET_KEY: str = "dev-only-change-before-production-minimum-32-chars"
+    JWT_SECRET_KEY: str = _DEV_JWT_SECRET_PLACEHOLDER
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # Intelligence Microservice
-    INTELLIGENCE_SERVICE_URL: str = "http://127.0.0.1:8001"
+    # Intelligence now runs in-process (no separate port 8001 service needed).
+    # Kept optional/deprecated for backwards compatibility with older configs.
+    INTELLIGENCE_SERVICE_URL: str | None = None
     INTELLIGENCE_TIMEOUT_SECONDS: float = 10.0
+
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> Settings:
+        if (
+            self.ENVIRONMENT == "production"
+            and self.JWT_SECRET_KEY == _DEV_JWT_SECRET_PLACEHOLDER
+        ):
+            raise ValueError(
+                "JWT_SECRET_KEY must be overridden with a strong secret when ENVIRONMENT=production"
+            )
+        return self
 
     @property
     # Parse comma-separated CORS origins into a trimmed list.

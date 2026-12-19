@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import os
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
@@ -24,15 +25,20 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(debug=settings.DEBUG)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    db_status = check_db_health()
-    if db_status.get("connected"):
+    if os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
         logger.info(
-            "Connected to SQL Server database=%s tables=%s",
-            db_status.get("database"),
-            db_status.get("table_count"),
+            "Skipping blocking startup DB health probe on AWS Lambda; /api/v1/health probes RDS on demand."
         )
     else:
-        logger.warning("SQL Server health probe did not connect at startup: %s", db_status)
+        db_status = check_db_health()
+        if db_status.get("connected"):
+            logger.info(
+                "Connected to SQL Server database=%s tables=%s",
+                db_status.get("database"),
+                db_status.get("table_count"),
+            )
+        else:
+            logger.warning("SQL Server health probe did not connect at startup: %s", db_status)
     yield
     engine.dispose()
 
