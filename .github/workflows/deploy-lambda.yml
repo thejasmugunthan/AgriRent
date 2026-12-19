@@ -65,34 +65,40 @@ jobs:
           cd ..
           ls -lh deployment.zip
 
-      # 8. Configure AWS credentials using OIDC
+      # 8. Configure AWS credentials using GitHub OIDC
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ secrets.AWS_REGION }}
+          role-skip-session-tagging: true
 
-      # 9. Deploy ZIP to AWS Lambda
+      # 9. Verify AWS identity
+      - name: Verify AWS identity
+        run: |
+          aws sts get-caller-identity
+
+      # 10. Deploy ZIP to AWS Lambda
       - name: Deploy to AWS Lambda
         run: |
           aws lambda update-function-code \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
             --zip-file fileb://backend/deployment.zip
 
-      # 10. Wait for deployment
+      # 11. Wait for deployment
       - name: Wait for Lambda update
         run: |
           aws lambda wait function-updated \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}"
 
-      # 11. Configure FastAPI Lambda handler
+      # 12. Configure FastAPI Lambda handler
       - name: Configure Lambda handler
         run: |
           aws lambda update-function-configuration \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
             --handler lambda_handler.handler
 
-      # 12. Verify Lambda configuration
+      # 13. Verify deployment
       - name: Verify Lambda deployment
         run: |
           aws lambda wait function-updated \
