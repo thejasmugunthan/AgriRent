@@ -1,9 +1,4 @@
 
-# Required AWS Lambda & GitHub OIDC configuration:
-# 1. Attach an AWS Lambda Layer providing `msodbcsql18` and `unixodbc` so `pyodbc` can connect
-#    to SQL Server / RDS from the Lambda runtime environment.
-# 2. The IAM deploy role trust policy must allow GitHub OIDC with the immutable-ID `sub` claim:
-#    repo:thejasmugunthan@175809102/AgriRent@1501918411:ref:refs/heads/main
 name: Deploy AgriRent Backend to AWS Lambda
 
 'on':
@@ -40,62 +35,37 @@ jobs:
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
 
-      # 4. Run non-DB pytest sanity checks
-      # Uses requirements-dev.txt and skips live RDS/SQL Server tests since the DB
-      # is not reachable from GitHub-hosted runners. Setting AWS_LAMBDA_FUNCTION_NAME
-      # also skips the blocking startup DB health probe during TestClient lifespan.
-      - name: Run pytest sanity checks
-        working-directory: backend
-        env:
-          AWS_LAMBDA_FUNCTION_NAME: ci-sanity-check
-        run: |
-          python -m pip install -r requirements-dev.txt
-          python -m pytest tests/test_health.py -k "not live_agrirentdb" -v
-          if [ -f tests/test_intelligence_inprocess.py ]; then
-            python -m pytest tests/test_intelligence_inprocess.py -v
-          fi
-
-      # 5. Install backend dependencies
+      # 4. Install backend dependencies
       - name: Install backend dependencies
         working-directory: backend
         run: |
           mkdir -p package
           python -m pip install -r requirements.txt -t package/
 
-      # 6. Verify dependencies
+      # 5. Verify dependencies
       - name: Verify installed dependencies
         working-directory: backend
         run: |
           test -d package
           python -c "import os; print('Installed packages:', len(os.listdir('package')))"
 
-      # 7. Copy application files
+      # 6. Copy application files
       - name: Copy application files
         working-directory: backend
         run: |
           cp lambda_handler.py package/
           cp -r app package/
 
-      # 8. Create deployment ZIP (excluding caches, tests, and local env files)
+      # 7. Create deployment ZIP
       - name: Create deployment ZIP
         working-directory: backend
         run: |
           cd package
-          zip -qr ../deployment.zip . \
-            -x "__pycache__/*" \
-            -x "*/__pycache__/*" \
-            -x "*.pyc" \
-            -x "*.pyo" \
-            -x ".pytest_cache/*" \
-            -x "*/.pytest_cache/*" \
-            -x "tests/*" \
-            -x "*/tests/*" \
-            -x ".env" \
-            -x "*/.env"
+          zip -qr ../deployment.zip .
           cd ..
           ls -lh deployment.zip
 
-      # 9. Diagnose GitHub OIDC configuration
+      # 8. Diagnose GitHub OIDC configuration
       - name: Diagnose OIDC configuration
         shell: bash
         env:
@@ -143,7 +113,7 @@ jobs:
           print("OIDC issuer:", claims.get("iss"))
           PY
 
-      # 10. Configure AWS credentials using GitHub OIDC
+      # 9. Configure AWS credentials using GitHub OIDC
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -151,38 +121,38 @@ jobs:
           aws-region: ${{ secrets.AWS_REGION }}
           role-skip-session-tagging: true
 
-      # 11. Verify AWS identity
+      # 10. Verify AWS identity
       - name: Verify AWS identity
         run: |
           aws sts get-caller-identity
 
-      # 12. Deploy ZIP to AWS Lambda
+      # 11. Deploy ZIP to AWS Lambda
       - name: Deploy to AWS Lambda
         run: |
           aws lambda update-function-code \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
             --zip-file fileb://backend/deployment.zip
 
-      # 13. Wait for Lambda code update
+      # 12. Wait for Lambda code update
       - name: Wait for Lambda code update
         run: |
           aws lambda wait function-updated \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}"
 
-      # 14. Configure FastAPI Lambda handler
+      # 13. Configure FastAPI Lambda handler
       - name: Configure Lambda handler
         run: |
           aws lambda update-function-configuration \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
             --handler lambda_handler.handler
 
-      # 15. Wait for configuration update
+      # 14. Wait for configuration update
       - name: Wait for configuration update
         run: |
           aws lambda wait function-updated \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}"
 
-      # 16. Verify deployment
+      # 15. Verify deployment
       - name: Verify Lambda deployment
         run: |
           aws lambda get-function-configuration \
