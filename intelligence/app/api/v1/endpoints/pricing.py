@@ -19,6 +19,7 @@ router = APIRouter(prefix="/pricing", tags=["Pricing"])
     response_model=ApiResponse[PricingBreakdown],
     summary="Deterministic rental cost breakdown without fabricated prices",
 )
+# Compute a deterministic rental cost breakdown for the given pricing request.
 def estimate_pricing(
     payload: PricingEstimateRequest,
     request: Request,

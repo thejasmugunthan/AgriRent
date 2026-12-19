@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { landingMedia } from "@/assets/landing";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
 
+// Render the bottom conversion banner encouraging farmers and owners to join.
 export const FinalCTA: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();

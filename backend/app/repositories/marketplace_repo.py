@@ -24,6 +24,7 @@ class MarketplaceRepository:
     """Data access layer for categories, equipment catalog, and featured reviews."""
 
     @staticmethod
+    # Return active equipment categories paired with their published listing counts.
     def list_active_categories_with_counts(
         db: Session,
     ) -> list[tuple[EquipmentCategory, int]]:
@@ -52,6 +53,7 @@ class MarketplaceRepository:
         return [(row[0], int(row[1])) for row in rows]
 
     @staticmethod
+    # Search published equipment listings with keyword, category, location, and date filters.
     def search_equipment(
         db: Session,
         *,
@@ -180,6 +182,7 @@ class MarketplaceRepository:
         return results, total_items
 
     @staticmethod
+    # Fetch full published equipment details, images, and review summary by ID.
     def get_published_equipment_by_id(
         db: Session, equipment_id: int
     ) -> dict[str, Any] | None:
@@ -227,6 +230,7 @@ class MarketplaceRepository:
         }
 
     @staticmethod
+    # Return top visible reviews ordered by verification, rating, and recency.
     def list_featured_reviews(db: Session, limit: int = 6) -> list[dict[str, Any]]:
         stmt = (
             select(Review, User, Equipment, District, State)
@@ -257,6 +261,7 @@ class MarketplaceRepository:
         ]
 
     @staticmethod
+    # Map equipment IDs to their primary or first display image URL.
     def _fetch_primary_images(db: Session, equipment_ids: list[int]) -> dict[int, str]:
         img_stmt = (
             select(EquipmentImage)
@@ -275,6 +280,7 @@ class MarketplaceRepository:
         return image_map
 
     @staticmethod
+    # Aggregate average rating and visible review count per equipment ID.
     def _fetch_review_stats(
         db: Session, equipment_ids: list[int]
     ) -> dict[int, tuple[float | None, int]]:

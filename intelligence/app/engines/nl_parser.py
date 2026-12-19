@@ -271,6 +271,7 @@ _STOP_LOCATION_WORDS = {
 }
 
 
+# Match a keyword or phrase against lowercased query text using word boundaries.
 def _match_phrase(text_lower: str, phrase: str) -> bool:
     if " " in phrase:
         return re.search(rf"\b{re.escape(phrase)}\b", text_lower) is not None
@@ -278,6 +279,7 @@ def _match_phrase(text_lower: str, phrase: str) -> bool:
     return re.search(rf"\b{re.escape(phrase)}(?:e?s)?\b", text_lower) is not None
 
 
+# Deterministically parse a natural language search string into structured filters.
 def parse_natural_language_query(query: str) -> ParsedSearchFilters:
     """Deterministically parse a farmer search query into validated Pydantic filters.
 
@@ -379,6 +381,7 @@ def parse_natural_language_query(query: str) -> ParsedSearchFilters:
     )
 
 
+# Format parsed search filters into human-readable filter chip strings.
 def summarize_applied_filters(filters: ParsedSearchFilters) -> list[str]:
     """Return human-readable filter tags for UI display and transparency."""
     chips: list[str] = []

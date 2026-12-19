@@ -15,6 +15,7 @@ import { FAQSection } from "@/components/landing/FAQSection";
 import { FinalCTA } from "@/components/landing/FinalCTA";
 import { Footer } from "@/components/landing/Footer";
 
+// Render the main AgriRent marketing landing page with hash-scroll support.
 export const LandingPage: React.FC = () => {
   const location = useLocation();
 

@@ -7,6 +7,7 @@ interface LoadingSkeletonProps {
   className?: string;
 }
 
+// Render animated loading skeleton cards for equipment and category grids.
 export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
   count = 4,
   variant = "equipment",

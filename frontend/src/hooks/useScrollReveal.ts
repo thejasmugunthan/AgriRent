@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+// Observe element intersection to trigger one-time scroll reveal animations.
 export function useScrollReveal<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
   const [isVisible, setIsVisible] = useState(false);

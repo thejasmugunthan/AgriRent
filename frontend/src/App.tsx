@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "@/hooks/useAuth";
 
 import LandingPage from "./pages/LandingPage";
 
@@ -45,8 +46,6 @@ const RateMachine = lazy(() => import("./pages/RateMachine"));
 const ViewMachine = lazy(() => import("./Renter/ViewMachine"));
 const EditMachine = lazy(() => import("./pages/EditMachine"));
 
-import "./App.css";
-
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -56,6 +55,7 @@ const queryClient = new QueryClient({
   },
 });
 
+// Render a lightweight fallback while lazy route chunks load.
 function RouteFallback() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-agri-ivory text-sm font-medium text-agri-muted">
@@ -64,51 +64,60 @@ function RouteFallback() {
   );
 }
 
+// Configure application providers and route mappings for public and portal pages.
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
-            {/* Redesigned Public Experience */}
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/welcome" element={<LandingPage />} />
-            <Route path="/equipment" element={<EquipmentMarketplace />} />
-            <Route path="/intelligent-search" element={<IntelligentSearchPage />} />
-            <Route path="/about" element={<AboutPage />} />
-            <Route path="/contact" element={<ContactPage />} />
-            <Route path="/support" element={<SupportPage />} />
-            <Route path="/terms" element={<TermsPage />} />
-            <Route path="/privacy" element={<PrivacyPage />} />
+      <AuthProvider>
+        <BrowserRouter>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              {/* Public Experience */}
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/welcome" element={<LandingPage />} />
+              <Route path="/equipment" element={<EquipmentMarketplace />} />
+              <Route
+                path="/intelligent-search"
+                element={<IntelligentSearchPage />}
+              />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/contact" element={<ContactPage />} />
+              <Route path="/support" element={<SupportPage />} />
+              <Route path="/terms" element={<TermsPage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
 
-            {/* Auth */}
-            <Route path="/register" element={<Register />} />
-            <Route path="/login" element={<Login />} />
+              {/* Auth */}
+              <Route path="/register" element={<Register />} />
+              <Route path="/login" element={<Login />} />
 
-            {/* Renter (preserved routes) */}
-            <Route path="/renter-dashboard" element={<RenterDashboard />} />
-            <Route path="/browse-machines" element={<BrowseMachines />} />
-            <Route path="/my-rentals" element={<MyRentals />} />
-            <Route path="/renter-analytics" element={<RenterAnalytics />} />
-            <Route path="/rate-machine/:machineId" element={<RateMachine />} />
-            <Route path="/rent-machine/:machineId" element={<Booking />} />
-            <Route path="/machine/:id" element={<ViewMachine />} />
+              {/* Farmer / Renter */}
+              <Route path="/renter-dashboard" element={<RenterDashboard />} />
+              <Route path="/browse-machines" element={<BrowseMachines />} />
+              <Route path="/my-rentals" element={<MyRentals />} />
+              <Route path="/renter-analytics" element={<RenterAnalytics />} />
+              <Route
+                path="/rate-machine/:machineId"
+                element={<RateMachine />}
+              />
+              <Route path="/rent-machine/:machineId" element={<Booking />} />
+              <Route path="/machine/:id" element={<ViewMachine />} />
 
-            {/* Owner (preserved routes) */}
-            <Route path="/owner-dashboard" element={<OwnerDashboard />} />
-            <Route path="/my-machines" element={<MyMachines />} />
-            <Route path="/add-machine" element={<AddMachine />} />
-            <Route path="/earnings" element={<Earnings />} />
-            <Route path="/analytics" element={<Analytics />} />
-            <Route path="/edit-machine/:id" element={<EditMachine />} />
+              {/* Owner */}
+              <Route path="/owner-dashboard" element={<OwnerDashboard />} />
+              <Route path="/my-machines" element={<MyMachines />} />
+              <Route path="/add-machine" element={<AddMachine />} />
+              <Route path="/earnings" element={<Earnings />} />
+              <Route path="/analytics" element={<Analytics />} />
+              <Route path="/edit-machine/:id" element={<EditMachine />} />
 
-            {/* Support & Profile (preserved routes) */}
-            <Route path="/chat" element={<ChatSupport />} />
-            <Route path="/profile" element={<Profile />} />
-            <Route path="/price-predictor" element={<PricePredictor />} />
-          </Routes>
-        </Suspense>
-      </BrowserRouter>
+              {/* Support, Messaging & Pricing */}
+              <Route path="/chat" element={<ChatSupport />} />
+              <Route path="/profile" element={<Profile />} />
+              <Route path="/price-predictor" element={<PricePredictor />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

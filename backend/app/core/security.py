@@ -14,14 +14,17 @@ from app.core.config import get_settings
 password_hash = PasswordHash((Argon2Hasher(), BcryptHasher()))
 
 
+# Hash a plaintext password using Argon2id.
 def hash_password(plain_password: str) -> str:
     return password_hash.hash(plain_password)
 
 
+# Verify a plaintext password against a stored hash and return optional rehash.
 def verify_password(plain_password: str, hashed_password: str) -> tuple[bool, str | None]:
     return password_hash.verify_and_update(plain_password, hashed_password)
 
 
+# Create a signed JWT access token for a user subject and roles.
 def create_access_token(
     subject: str | int,
     roles: list[str] | None = None,
@@ -43,6 +46,7 @@ def create_access_token(
     )
 
 
+# Decode and validate a JWT access token, raising ValueError on failure.
 def decode_access_token(token: str) -> dict[str, Any]:
     settings = get_settings()
     try:

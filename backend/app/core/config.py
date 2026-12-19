@@ -53,9 +53,11 @@ class Settings(BaseSettings):
     INTELLIGENCE_TIMEOUT_SECONDS: float = 10.0
 
     @property
+    # Parse comma-separated CORS origins into a trimmed list.
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
+    # Build the ODBC connection string for SQL Server from settings.
     def build_odbc_connection_string(self) -> str:
         """Build a pyodbc connection string supporting Windows Auth (local) and SQL Auth (prod)."""
         parts = [
@@ -80,11 +82,13 @@ class Settings(BaseSettings):
         return ";".join(parts) + ";"
 
     @property
+    # Build the SQLAlchemy pyodbc connection URL.
     def sqlalchemy_database_url(self) -> str:
         odbc_str = self.build_odbc_connection_string()
         return f"mssql+pyodbc:///?odbc_connect={quote_plus(odbc_str)}"
 
 
 @lru_cache
+# Return the cached application Settings instance.
 def get_settings() -> Settings:
     return Settings()

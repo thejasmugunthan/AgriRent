@@ -10,7 +10,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { landingMedia } from "@/assets/landing";
-import { getCurrentUser } from "@/utils/auth";
+import { useAuth } from "@/hooks/useAuth";
 
 const HERO_BENEFITS = [
   "Easy Equipment Discovery",
@@ -27,12 +27,13 @@ const FIELD_OPERATIONS_BAND = [
   "Irrigation Delivery",
 ] as const;
 
+// Render the landing page hero section with role-aware listing CTA.
 export const HeroSection: React.FC = () => {
   const navigate = useNavigate();
-  const user = getCurrentUser();
+  const { isOwner } = useAuth();
 
   const handleListEquipment = () => {
-    if (user?.role === "owner") {
+    if (isOwner) {
       navigate("/add-machine");
     } else {
       navigate("/register?role=owner");

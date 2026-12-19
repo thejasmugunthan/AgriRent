@@ -47,6 +47,7 @@ const FAQ_ITEMS = [
   },
 ] as const;
 
+// Render the landing FAQ accordion section for farmers and owners.
 export const FAQSection: React.FC = () => {
   const { ref, isVisible } = useScrollReveal<HTMLElement>();
 

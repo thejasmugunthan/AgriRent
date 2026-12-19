@@ -12,6 +12,7 @@ router = APIRouter(prefix="/health", tags=["Health"])
 
 
 @router.get("", summary="Service liveness check")
+# Return intelligence service liveness status and configuration metadata.
 def health_check(request: Request) -> dict[str, object]:
     settings = get_settings()
     return {
@@ -31,6 +32,7 @@ def health_check(request: Request) -> dict[str, object]:
 
 
 @router.get("/db", summary="SQL Server AgriRentDB readiness check")
+# Check read-only SQL Server connectivity and return database readiness status.
 def database_health_check(request: Request) -> JSONResponse:
     result = check_db_health()
     request_id = getattr(request.state, "request_id", None)

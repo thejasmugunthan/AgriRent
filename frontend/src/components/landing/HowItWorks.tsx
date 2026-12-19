@@ -31,6 +31,7 @@ const PROCESS_STEPS = [
   },
 ] as const;
 
+// Render the four-step rental workflow overview section.
 export const HowItWorks: React.FC = () => {
   const { ref, isVisible } = useScrollReveal<HTMLElement>();
 

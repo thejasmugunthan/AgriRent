@@ -4,6 +4,7 @@ import logging
 import sys
 
 
+# Configure root stdout logging with the requested verbosity level.
 def configure_logging(debug: bool = False) -> None:
     level = logging.DEBUG if debug else logging.INFO
     logging.basicConfig(

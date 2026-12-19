@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Menu, X } from "lucide-react";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { Button } from "@/components/ui/Button";
-import { getCurrentUser } from "@/utils/auth";
+import { useAuth } from "@/hooks/useAuth";
 
 const NAV_LINKS = [
   { label: "Home", to: "/" },
@@ -13,12 +13,13 @@ const NAV_LINKS = [
   { label: "About Us", to: "/about" },
 ] as const;
 
+// Render the public landing page header with adaptive navigation and auth actions.
 export const Navbar: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
-  const user = getCurrentUser();
+  const { user, isOwner } = useAuth();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -53,8 +54,7 @@ export const Navbar: React.FC = () => {
     navigate(to);
   };
 
-  const dashboardRoute =
-    user?.role === "owner" ? "/owner-dashboard" : "/renter-dashboard";
+  const dashboardRoute = isOwner ? "/owner-dashboard" : "/renter-dashboard";
 
   return (
     <header

@@ -14,6 +14,7 @@ logger = logging.getLogger("agrirent.exceptions")
 class AppException(Exception):
     """Base application exception mapped to structured JSON error envelopes."""
 
+    # Initialize structured application exception with code, message, status, and details.
     def __init__(
         self,
         code: str,
@@ -29,6 +30,7 @@ class AppException(Exception):
 
 
 class DatabaseUnavailableError(AppException):
+    # Initialize a 503 database unavailable exception.
     def __init__(self, message: str = "Database connection unavailable") -> None:
         super().__init__(
             code="DATABASE_UNAVAILABLE",
@@ -37,6 +39,7 @@ class DatabaseUnavailableError(AppException):
         )
 
 
+# Construct a standardized JSON error response envelope with request metadata.
 def _error_payload(
     request: Request,
     code: str,
@@ -55,8 +58,10 @@ def _error_payload(
     }
 
 
+# Register global FastAPI exception handlers for consistent error responses.
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppException)
+    # Handle custom AppException instances and serialize them to JSON.
     async def app_exception_handler(request: Request, exc: AppException) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
@@ -64,6 +69,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(RequestValidationError)
+    # Handle FastAPI request validation errors with 422 payload.
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
@@ -78,6 +84,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(SQLAlchemyError)
+    # Handle unhandled SQLAlchemy database errors safely with HTTP 503.
     async def sqlalchemy_exception_handler(
         request: Request, exc: SQLAlchemyError
     ) -> JSONResponse:
@@ -92,6 +99,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(Exception)
+    # Catch unexpected exceptions and return a generic 500 error envelope.
     async def generic_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:

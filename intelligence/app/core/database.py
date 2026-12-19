@@ -28,6 +28,7 @@ class Base(DeclarativeBase):
     """
 
 
+# Reject any non-SELECT SQL statements when read-only mode is enabled.
 def _enforce_read_only_sql(
     _conn: Any,
     _cursor: Any,
@@ -44,6 +45,7 @@ def _enforce_read_only_sql(
         )
 
 
+# Create the SQLAlchemy SQL Server engine with connection pooling and read-only listener.
 def create_sqlserver_engine(settings: Settings | None = None) -> Engine:
     """Create the SQLAlchemy 2.x pyodbc Engine with optional read-only SQL guard."""
     cfg = settings or get_settings()
@@ -74,6 +76,7 @@ SessionLocal = sessionmaker(
 )
 
 
+# Probe SQL Server connectivity and return database health metadata.
 def check_db_health(db_engine: Engine | None = None) -> dict[str, Any]:
     """Run a lightweight read-only SQL Server connectivity and schema count check."""
     target_engine = db_engine or engine

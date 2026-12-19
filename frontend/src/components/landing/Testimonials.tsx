@@ -27,6 +27,7 @@ const PLATFORM_ADVANTAGES = [
   },
 ] as const;
 
+// Render verified rental reviews and platform advantage highlights.
 export const Testimonials: React.FC = () => {
   const { ref, isVisible } = useScrollReveal<HTMLElement>();
   const [reviews, setReviews] = useState<FeaturedReview[]>([]);

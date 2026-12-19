@@ -13,14 +13,17 @@ from app.core.database import check_db_health, engine
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.middleware.request_context import RequestContextMiddleware
+from app.services.storage_service import UPLOAD_DIR
 
 logger = logging.getLogger("agrirent.main")
 
 
 @asynccontextmanager
+# Initialize logging, ensure upload directory exists, verify DB health on startup, and dispose engine on shutdown.
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(debug=settings.DEBUG)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     db_status = check_db_health()
     if db_status.get("connected"):
         logger.info(
@@ -34,6 +37,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     engine.dispose()
 
 
+# Construct and configure the FastAPI backend application instance.
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -55,6 +59,7 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
     return app
 

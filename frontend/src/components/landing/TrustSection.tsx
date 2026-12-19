@@ -34,6 +34,7 @@ const TRUST_PILLARS = [
   },
 ] as const;
 
+// Render the four trust and transparency safeguard cards.
 export const TrustSection: React.FC = () => {
   const { ref, isVisible } = useScrollReveal<HTMLElement>();
 

@@ -21,6 +21,7 @@ class Base(DeclarativeBase):
     """
 
 
+# Create the SQLAlchemy SQL Server engine with connection pooling.
 def create_sqlserver_engine(settings: Settings | None = None) -> Engine:
     cfg = settings or get_settings()
     return create_engine(
@@ -47,6 +48,7 @@ SessionLocal = sessionmaker(
 )
 
 
+# Probe SQL Server connectivity and return database health metadata.
 def check_db_health(db_engine: Engine | None = None) -> dict[str, Any]:
     """Run a lightweight read-only SQL Server connectivity and schema count check."""
     target_engine = db_engine or engine

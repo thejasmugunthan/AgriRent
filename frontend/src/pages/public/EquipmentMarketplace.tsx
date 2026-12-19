@@ -34,6 +34,7 @@ const FALLBACK_FILTERS = [
   { label: "Irrigation Equipment", slug: "irrigation-pumps" },
 ];
 
+// Render the searchable and filterable public equipment marketplace page.
 export const EquipmentMarketplace: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();

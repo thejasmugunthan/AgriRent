@@ -10,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Attach correlation request_id and processing timing to every response."""
 
+    # Attach X-Request-Id and processing duration headers to every HTTP response.
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:

@@ -89,6 +89,7 @@ const CORE_CATEGORY_SLOTS: CategorySlot[] = [
   },
 ];
 
+// Render the equipment category showcase grid with live listing counts.
 export const CategorySection: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();

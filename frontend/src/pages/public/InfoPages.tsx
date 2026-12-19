@@ -13,6 +13,7 @@ interface InfoShellProps {
   children: React.ReactNode;
 }
 
+// Render a shared layout shell for static informational and legal pages.
 const InfoShell: React.FC<InfoShellProps> = ({
   eyebrow,
   title,
@@ -39,6 +40,7 @@ const InfoShell: React.FC<InfoShellProps> = ({
   </div>
 );
 
+// Render the About AgriRent informational page.
 export const AboutPage: React.FC = () => {
   const navigate = useNavigate();
   return (
@@ -72,6 +74,7 @@ export const AboutPage: React.FC = () => {
   );
 };
 
+// Render the Contact AgriRent details page.
 export const ContactPage: React.FC = () => (
   <InfoShell
     eyebrow="Contact"
@@ -99,6 +102,7 @@ export const ContactPage: React.FC = () => (
   </InfoShell>
 );
 
+// Render the Help Center and support guidance page.
 export const SupportPage: React.FC = () => {
   const navigate = useNavigate();
   return (
@@ -131,6 +135,7 @@ export const SupportPage: React.FC = () => {
   );
 };
 
+// Render the platform Terms and Conditions page.
 export const TermsPage: React.FC = () => (
   <InfoShell
     eyebrow="Legal"
@@ -146,6 +151,7 @@ export const TermsPage: React.FC = () => (
   </InfoShell>
 );
 
+// Render the platform Privacy Policy page.
 export const PrivacyPage: React.FC = () => (
   <InfoShell
     eyebrow="Legal"

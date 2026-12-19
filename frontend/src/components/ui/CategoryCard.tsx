@@ -12,6 +12,7 @@ interface CategoryCardProps {
   className?: string;
 }
 
+// Render an interactive equipment category card with image and listing count.
 export const CategoryCard: React.FC<CategoryCardProps> = ({
   title,
   description,

@@ -12,6 +12,7 @@ router = APIRouter(prefix="/agriculture", tags=["Agriculture"])
 
 
 @router.get("/crops", summary="List active agricultural crops")
+# Return active agricultural crops with optional crop type filtering.
 def list_crops(
     request: Request,
     cropType: str | None = Query(default=None, max_length=40),
@@ -29,6 +30,7 @@ def list_crops(
     "/crops/{crop_id}/operations",
     summary="List ordered field operations and mapped equipment categories for a crop",
 )
+# Return ordered field operations and equipment categories for a crop.
 def get_crop_operations(
     crop_id: int,
     request: Request,

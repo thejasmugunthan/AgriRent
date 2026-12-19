@@ -13,6 +13,7 @@ interface EmptyStateProps {
   className?: string;
 }
 
+// Render an empty-state placeholder card with optional primary and secondary actions.
 export const EmptyState: React.FC<EmptyStateProps> = ({
   icon,
   title,

@@ -10,6 +10,7 @@ interface SearchFieldProps {
   className?: string;
 }
 
+// Render a labeled search input wrapper with optional icon and validation error.
 export const SearchField: React.FC<SearchFieldProps> = ({
   id,
   label,

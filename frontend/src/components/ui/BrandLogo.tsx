@@ -9,6 +9,7 @@ interface BrandLogoProps {
  * Custom geometric AgriRent brand identity combining agricultural field contours
  * with a precision reticle / machinery emblem.
  */
+// Render the geometric AgriRent SVG brand mark and wordmark.
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   variant = "dark",
   className = "",

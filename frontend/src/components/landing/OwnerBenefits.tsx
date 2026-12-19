@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { landingMedia } from "@/assets/landing";
-import { getCurrentUser } from "@/utils/auth";
+import { useAuth } from "@/hooks/useAuth";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
 
 const OWNER_BENEFITS = [
@@ -15,13 +15,14 @@ const OWNER_BENEFITS = [
   "Track earnings.",
 ] as const;
 
+// Render the owner value proposition section with dashboard or registration CTA.
 export const OwnerBenefits: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();
-  const user = getCurrentUser();
+  const { isOwner } = useAuth();
 
   const handleOwnerAction = () => {
-    if (user?.role === "owner") {
+    if (isOwner) {
       navigate("/owner-dashboard");
     } else {
       navigate("/register?role=owner");

@@ -25,6 +25,7 @@ export interface BadgeProps
   extends React.HTMLAttributes<HTMLSpanElement>,
     VariantProps<typeof badgeVariants> {}
 
+// Render a styled status or category badge pill.
 export const Badge: React.FC<BadgeProps> = ({
   className,
   variant,

@@ -55,6 +55,7 @@ class NaturalLanguageSearchResponse(CamelModel):
     response_model=ApiResponse[SearchParseResponse],
     summary="Parse natural language query into validated ParsedSearchFilters",
 )
+# Parse a natural language query string into structured search filters.
 def parse_search_query(
     payload: SearchParseRequest,
     request: Request,
@@ -76,6 +77,7 @@ def parse_search_query(
     response_model=ApiResponse[NaturalLanguageSearchResponse],
     summary="Parse natural language query and execute parameterized equipment search",
 )
+# Parse a natural language query and execute parameterized equipment recommendations.
 def execute_natural_language_search(
     payload: NaturalLanguageSearchRequest,
     request: Request,

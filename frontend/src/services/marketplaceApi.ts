@@ -1,40 +1,22 @@
-import axios from "axios";
 import type {
   ApiResult,
+  AvailabilityBlock,
+  CropItem,
+  CropOperation,
   EquipmentCategory,
+  EquipmentDetail,
+  EquipmentImage,
   EquipmentListing,
   FeaturedReview,
   IntelligenceRecommendation,
   MarketplaceSearchParams,
+  PricingBreakdown,
 } from "@/types/marketplace";
-
-const env = (
-  import.meta as unknown as { env?: Record<string, string | undefined> }
-).env;
-
-const API_ORIGIN = (env?.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
-const LEGACY_API_BASE_URL =
-  (env?.VITE_LEGACY_API_BASE_URL ?? "").trim().replace(/\/+$/, "") ||
-  `${API_ORIGIN || "http://localhost:5000"}/api`;
-
-const v1Client = axios.create({
-  baseURL: `${API_ORIGIN}/api/v1`,
-  timeout: 8000,
-});
-
-const legacyClient = axios.create({
-  baseURL: LEGACY_API_BASE_URL,
-  timeout: 8000,
-});
-
-function getAuthHeader(): Record<string, string> {
-  try {
-    const token = localStorage.getItem("token");
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
+import {
+  extractApiError,
+  httpClient,
+  unwrapEnvelope,
+} from "@/services/httpClient";
 
 interface RawV1Category {
   CategoryId?: number;
@@ -50,26 +32,54 @@ interface RawV1Category {
   equipmentCount?: number | null;
 }
 
-interface RawV1Equipment {
+interface RawV1EquipmentImage {
+  EquipmentImageId?: number;
+  equipmentImageId?: number;
+  ImageUrl?: string;
+  imageUrl?: string;
+  AltText?: string | null;
+  altText?: string | null;
+  DisplayOrder?: number;
+  displayOrder?: number;
+  IsPrimary?: boolean;
+  isPrimary?: boolean;
+}
+
+export interface RawV1Equipment {
   EquipmentId?: number | string;
+  equipmentId?: number | string;
   id?: number | string;
   EquipmentName?: string;
   equipmentName?: string;
   name?: string;
   Slug?: string;
   slug?: string;
+  Description?: string;
+  description?: string;
   Brand?: string | null;
   brand?: string | null;
   Model?: string | null;
   model?: string | null;
+  ManufacturingYear?: number | null;
+  manufacturingYear?: number | null;
+  Condition?: string;
+  condition?: string;
+  CategoryId?: number | string;
+  categoryId?: number | string;
   CategoryName?: string;
   categoryName?: string;
   CategorySlug?: string;
   categorySlug?: string;
+  AddressId?: number | string | null;
+  addressId?: number | string | null;
   LocationLabel?: string;
   locationLabel?: string;
-  DistrictName?: string;
-  StateName?: string;
+  DistrictName?: string | null;
+  districtName?: string | null;
+  StateName?: string | null;
+  stateName?: string | null;
+  OwnerId?: number | string;
+  ownerId?: number | string;
   OwnerName?: string;
   ownerName?: string;
   OwnerVerified?: boolean;
@@ -78,6 +88,10 @@ interface RawV1Equipment {
   rentalPricePerDay?: number;
   SecurityDeposit?: number;
   securityDeposit?: number;
+  MinimumRentalDays?: number;
+  minimumRentalDays?: number;
+  MaximumRentalDays?: number | null;
+  maximumRentalDays?: number | null;
   Status?: string;
   status?: string;
   IsAvailable?: boolean;
@@ -88,27 +102,16 @@ interface RawV1Equipment {
   averageRating?: number | null;
   ReviewCount?: number | null;
   reviewCount?: number | null;
+  RowVersion?: string | null;
+  rowVersion?: string | null;
+  Images?: RawV1EquipmentImage[];
+  images?: RawV1EquipmentImage[];
 }
 
-interface RawLegacyMachine {
-  _id: string;
-  name?: string;
-  type?: string;
-  brand?: string;
-  model?: string;
-  pincode?: string;
-  rentPerHour?: number;
-  available?: boolean;
-  image_url?: string;
-  averageRating?: number;
-  ratings?: unknown[];
-  ownerId?: { name?: string } | string;
-  meta?: { brand?: string; model?: string; location?: string };
-}
-
-function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
-  const district = item.DistrictName;
-  const state = item.StateName;
+// Map a raw FastAPI equipment object into a typed EquipmentListing.
+export function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
+  const district = item.DistrictName ?? item.districtName;
+  const state = item.StateName ?? item.stateName;
   const locationLabel =
     item.LocationLabel ||
     item.locationLabel ||
@@ -122,14 +125,23 @@ function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
     status.toUpperCase() === "PUBLISHED";
 
   return {
-    id: String(item.EquipmentId ?? item.id ?? ""),
-    name: item.EquipmentName || item.equipmentName || item.name || "Agricultural Equipment",
+    id: String(item.EquipmentId ?? item.equipmentId ?? item.id ?? ""),
+    name:
+      item.EquipmentName ||
+      item.equipmentName ||
+      item.name ||
+      "Agricultural Equipment",
     slug: item.Slug || item.slug,
     brand: item.Brand ?? item.brand ?? null,
     model: item.Model ?? item.model ?? null,
+    condition: item.Condition ?? item.condition,
+    categoryId: item.CategoryId ?? item.categoryId,
     categoryName: item.CategoryName || item.categoryName || "Equipment",
     categorySlug: item.CategorySlug || item.categorySlug,
+    districtName: district ?? null,
+    stateName: state ?? null,
     locationLabel,
+    ownerId: item.OwnerId ?? item.ownerId,
     ownerName: item.OwnerName || item.ownerName || "Equipment Owner",
     ownerVerified: Boolean(item.OwnerVerified ?? item.ownerVerified),
     rentalPrice: Number(item.RentalPricePerDay ?? item.rentalPricePerDay ?? 0),
@@ -140,6 +152,9 @@ function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
         : item.securityDeposit !== undefined
           ? Number(item.securityDeposit)
           : undefined,
+    minimumRentalDays: item.MinimumRentalDays ?? item.minimumRentalDays ?? 1,
+    maximumRentalDays:
+      item.MaximumRentalDays ?? item.maximumRentalDays ?? null,
     status,
     isAvailable,
     imageUrl: item.ImageUrl ?? item.imageUrl ?? null,
@@ -148,37 +163,12 @@ function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
   };
 }
 
-function mapLegacyMachine(m: RawLegacyMachine): EquipmentListing {
-  const ownerName =
-    typeof m.ownerId === "object" && m.ownerId?.name
-      ? m.ownerId.name
-      : "Verified Listing Owner";
-  const isAvailable = m.available !== false;
-  return {
-    id: m._id,
-    name: m.name || "Agricultural Machine",
-    brand: m.brand || m.meta?.brand || null,
-    model: m.model || m.meta?.model || null,
-    categoryName: m.type || "Equipment",
-    categorySlug: (m.type || "equipment").toLowerCase().replace(/\s+/g, "-"),
-    locationLabel:
-      m.meta?.location || (m.pincode ? `Pincode ${m.pincode}` : "India"),
-    ownerName,
-    ownerVerified: false,
-    rentalPrice: Number(m.rentPerHour || 0),
-    pricingUnit: "per hour",
-    status: isAvailable ? "PUBLISHED" : "UNAVAILABLE",
-    isAvailable,
-    imageUrl: m.image_url || null,
-    averageRating:
-      m.ratings && m.ratings.length > 0 ? Number(m.averageRating || 0) : null,
-    reviewCount: m.ratings ? m.ratings.length : null,
-  };
-}
-
-export async function fetchCategories(): Promise<ApiResult<EquipmentCategory[]>> {
+// Fetch active equipment categories from FastAPI /api/v1/categories.
+export async function fetchCategories(): Promise<
+  ApiResult<EquipmentCategory[]>
+> {
   try {
-    const res = await v1Client.get("/categories", { headers: getAuthHeader() });
+    const res = await httpClient.get("/categories");
     const rawList: RawV1Category[] =
       res.data?.data?.items || res.data?.categories || res.data?.data || [];
     if (!Array.isArray(rawList)) {
@@ -195,90 +185,143 @@ export async function fetchCategories(): Promise<ApiResult<EquipmentCategory[]>>
     }));
     return { data: items, source: "v1" };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Unable to load categories";
-    return { data: [], source: "empty", error: message };
+    return {
+      data: [],
+      source: "empty",
+      error: extractApiError(err, "Unable to load categories"),
+    };
   }
 }
 
+// Fetch published equipment listings from FastAPI /api/v1/equipment.
 export async function fetchEquipmentListings(
   params: MarketplaceSearchParams = {}
 ): Promise<ApiResult<EquipmentListing[]>> {
   try {
-    const res = await v1Client.get("/equipment", {
+    const res = await httpClient.get("/equipment", {
       params: {
         q: params.query || undefined,
         category: params.category || undefined,
         location: params.location || undefined,
         startDate: params.startDate || undefined,
         endDate: params.endDate || undefined,
+        page: params.page || undefined,
+        pageSize: params.pageSize || undefined,
       },
-      headers: getAuthHeader(),
     });
     const rawList: RawV1Equipment[] =
       res.data?.data?.items || res.data?.equipment || res.data?.data || [];
     const items = Array.isArray(rawList) ? rawList.map(mapV1Equipment) : [];
     return { data: items, source: "v1" };
-  } catch (v1Error) {
-    // Fallback to existing legacy /api/machines endpoint if /api/v1/equipment is not yet mounted
-    try {
-      const legacyRes = await legacyClient.get("/machines", {
-        headers: getAuthHeader(),
-      });
-      const list: RawLegacyMachine[] = Array.isArray(legacyRes.data)
-        ? legacyRes.data
-        : legacyRes.data?.machines || [];
-      let mapped = list.map(mapLegacyMachine);
-
-      if (params.query) {
-        const q = params.query.trim().toLowerCase();
-        mapped = mapped.filter(
-          (item) =>
-            item.name.toLowerCase().includes(q) ||
-            item.categoryName.toLowerCase().includes(q) ||
-            (item.brand || "").toLowerCase().includes(q)
-        );
-      }
-      if (params.category) {
-        const c = params.category.trim().toLowerCase();
-        mapped = mapped.filter(
-          (item) =>
-            item.categoryName.toLowerCase().includes(c) ||
-            (item.categorySlug || "").toLowerCase().includes(c)
-        );
-      }
-      if (params.location) {
-        const loc = params.location.trim().toLowerCase();
-        mapped = mapped.filter((item) =>
-          item.locationLabel.toLowerCase().includes(loc)
-        );
-      }
-
-      return { data: mapped, source: "legacy" };
-    } catch {
-      const message =
-        v1Error instanceof Error
-          ? v1Error.message
-          : "Unable to connect to marketplace API";
-      return { data: [], source: "empty", error: message };
-    }
+  } catch (err) {
+    return {
+      data: [],
+      source: "empty",
+      error: extractApiError(err, "Unable to connect to marketplace API"),
+    };
   }
 }
 
-export async function fetchFeaturedReviews(): Promise<ApiResult<FeaturedReview[]>> {
+// Fetch full equipment details including gallery images from /api/v1/equipment/{id}.
+export async function fetchEquipmentDetail(
+  equipmentId: string | number
+): Promise<EquipmentDetail> {
+  const res = await httpClient.get(`/equipment/${equipmentId}`);
+  const raw = unwrapEnvelope<RawV1Equipment>(res.data);
+  const base = mapV1Equipment(raw);
+  const rawImages = raw.Images ?? raw.images ?? [];
+  const images: EquipmentImage[] = Array.isArray(rawImages)
+    ? rawImages.map((img) => ({
+        equipmentImageId: Number(
+          img.EquipmentImageId ?? img.equipmentImageId ?? 0
+        ),
+        imageUrl: String(img.ImageUrl ?? img.imageUrl ?? ""),
+        altText: img.AltText ?? img.altText ?? null,
+        displayOrder: Number(img.DisplayOrder ?? img.displayOrder ?? 0),
+        isPrimary: Boolean(img.IsPrimary ?? img.isPrimary),
+      }))
+    : [];
+
+  return {
+    ...base,
+    description: String(raw.Description ?? raw.description ?? ""),
+    manufacturingYear: raw.ManufacturingYear ?? raw.manufacturingYear ?? null,
+    addressId: raw.AddressId ?? raw.addressId ?? null,
+    rowVersion: raw.RowVersion ?? raw.rowVersion ?? null,
+    images,
+  };
+}
+
+// Fetch booked and blocked availability ranges for an equipment item.
+export async function fetchEquipmentAvailability(
+  equipmentId: string | number
+): Promise<AvailabilityBlock[]> {
+  const res = await httpClient.get(`/availability/equipment/${equipmentId}`);
+  const data = unwrapEnvelope<
+    | {
+        blocks?: Array<Record<string, unknown>>;
+        bookedRanges?: Array<Record<string, unknown>>;
+        items?: Array<Record<string, unknown>>;
+      }
+    | Array<Record<string, unknown>>
+  >(res.data);
+
+  if (Array.isArray(data)) {
+    return data.map((b) => ({
+      availabilityBlockId: Number(
+        b.availabilityBlockId ?? b.AvailabilityBlockId ?? 0
+      ),
+      equipmentId: Number(b.equipmentId ?? b.EquipmentId ?? equipmentId),
+      startAt: String(b.startAt ?? b.StartAt ?? ""),
+      endAt: String(b.endAt ?? b.EndAt ?? ""),
+      blockType: String(b.blockType ?? b.BlockType ?? "BOOKED"),
+      reason: (b.reason ?? b.Reason ?? null) as string | null,
+    }));
+  }
+
+  const rawBlocks = data?.blocks ?? data?.items ?? [];
+  const rawBooked = data?.bookedRanges ?? [];
+
+  const mappedBlocks: AvailabilityBlock[] = rawBlocks.map((b) => ({
+    availabilityBlockId: Number(
+      b.availabilityBlockId ?? b.AvailabilityBlockId ?? 0
+    ),
+    equipmentId: Number(b.equipmentId ?? b.EquipmentId ?? equipmentId),
+    startAt: String(b.startAt ?? b.StartAt ?? ""),
+    endAt: String(b.endAt ?? b.EndAt ?? ""),
+    blockType: String(b.blockType ?? b.BlockType ?? "MAINTENANCE"),
+    reason: (b.reason ?? b.Reason ?? null) as string | null,
+  }));
+
+  const mappedBooked: AvailabilityBlock[] = rawBooked.map((r) => ({
+    availabilityBlockId: -Number(r.BookingId ?? r.bookingId ?? 0),
+    equipmentId: Number(equipmentId),
+    startAt: String(r.StartAt ?? r.startAt ?? ""),
+    endAt: String(r.EndAt ?? r.endAt ?? ""),
+    blockType: "BOOKED",
+    reason: `Booking (${String(r.Status ?? r.status ?? "BOOKED")})`,
+  }));
+
+  return [...mappedBlocks, ...mappedBooked];
+}
+
+// Fetch featured farmer reviews from FastAPI /api/v1/reviews/featured.
+export async function fetchFeaturedReviews(): Promise<
+  ApiResult<FeaturedReview[]>
+> {
   try {
-    const res = await v1Client.get("/reviews/featured", {
-      headers: getAuthHeader(),
-    });
+    const res = await httpClient.get("/reviews/featured");
     const list = res.data?.data?.items || res.data?.reviews || [];
     if (!Array.isArray(list)) {
       return { data: [], source: "empty" };
     }
     return { data: list as FeaturedReview[], source: "v1" };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Unable to load reviews";
-    return { data: [], source: "empty", error: message };
+    return {
+      data: [],
+      source: "empty",
+      error: extractApiError(err, "Unable to load reviews"),
+    };
   }
 }
 
@@ -342,6 +385,7 @@ interface RawIntelligenceRecommendation {
   reasons?: string[];
 }
 
+// Normalize parsed query metadata from the intelligence search response.
 function mapInterpretedQuery(raw?: RawInterpretedQuery | null): {
   crop?: string;
   operation?: string;
@@ -371,6 +415,7 @@ function mapInterpretedQuery(raw?: RawInterpretedQuery | null): {
   };
 }
 
+// Map a raw intelligence recommendation record to a typed recommendation.
 function mapIntelligenceRecommendation(
   raw: RawIntelligenceRecommendation,
   interpreted: { crop?: string; operation?: string }
@@ -410,7 +455,11 @@ function mapIntelligenceRecommendation(
         "Field Operation"
     ),
     cropName:
-      raw.cropName ?? raw.CropName ?? raw.crop_name ?? interpreted.crop ?? undefined,
+      raw.cropName ??
+      raw.CropName ??
+      raw.crop_name ??
+      interpreted.crop ??
+      undefined,
     locationLabel: String(
       raw.locationLabel ??
         raw.LocationLabel ??
@@ -427,7 +476,10 @@ function mapIntelligenceRecommendation(
     ),
     isBookable,
     rentalPricePerDay: Number(
-      raw.rentalPricePerDay ?? raw.RentalPricePerDay ?? raw.rental_price_per_day ?? 0
+      raw.rentalPricePerDay ??
+        raw.RentalPricePerDay ??
+        raw.rental_price_per_day ??
+        0
     ),
     estimatedTotal:
       rawEstimatedTotal !== undefined && rawEstimatedTotal !== null
@@ -437,6 +489,7 @@ function mapIntelligenceRecommendation(
   };
 }
 
+// Query the FastAPI intelligence search endpoint with natural language text.
 export async function queryIntelligentSearch(
   prompt: string,
   location?: string
@@ -452,10 +505,10 @@ export async function queryIntelligentSearch(
   }>
 > {
   try {
-    const res = await v1Client.post(
+    const res = await httpClient.post(
       "/intelligence/search",
       { query: prompt, location: location || undefined },
-      { headers: getAuthHeader(), timeout: 12000 }
+      { timeout: 12000 }
     );
 
     if (res.data?.success === false) {
@@ -502,20 +555,105 @@ export async function queryIntelligentSearch(
       source: "v1",
     };
   } catch (err) {
-    const axiosMessage = axios.isAxiosError(err)
-      ? (err.response?.data as { error?: { message?: string }; detail?: string } | undefined)
-          ?.error?.message ||
-        (err.response?.data as { detail?: string } | undefined)?.detail
-      : undefined;
-    const message =
-      axiosMessage ||
-      (err instanceof Error
-        ? err.message
-        : "Intelligent search service is not connected yet");
     return {
       data: { interpretedQuery: {}, recommendations: [] },
       source: "empty",
-      error: message,
+      error: extractApiError(
+        err,
+        "Intelligent search service is not connected yet"
+      ),
     };
   }
+}
+
+// Fetch active agricultural crops from /api/v1/agriculture/crops.
+export async function fetchCrops(): Promise<CropItem[]> {
+  const res = await httpClient.get("/agriculture/crops");
+  const data = unwrapEnvelope<{ items?: Array<Record<string, unknown>> }>(
+    res.data
+  );
+  const items = data?.items ?? [];
+  return items.map((c) => ({
+    cropId: Number(c.CropId ?? c.cropId ?? 0),
+    cropName: String(c.CropName ?? c.cropName ?? ""),
+    scientificName: (c.ScientificName ?? c.scientificName ?? null) as
+      | string
+      | null,
+    cropType: String(c.CropType ?? c.cropType ?? ""),
+    description: (c.Description ?? c.description ?? null) as string | null,
+  }));
+}
+
+// Fetch ordered field operations and category mappings for a crop.
+export async function fetchCropOperations(
+  cropId: number
+): Promise<CropOperation[]> {
+  const res = await httpClient.get(`/agriculture/crops/${cropId}/operations`);
+  const data = unwrapEnvelope<{ items?: Array<Record<string, unknown>> }>(
+    res.data
+  );
+  const items = data?.items ?? [];
+  return items.map((op) => {
+    const rawCats =
+      (op.equipmentCategories as Array<Record<string, unknown>>) ?? [];
+    return {
+      cropOperationId: Number(op.CropOperationId ?? op.cropOperationId ?? 0),
+      cropId: Number(op.CropId ?? op.cropId ?? cropId),
+      operationName: String(op.OperationName ?? op.operationName ?? ""),
+      operationCode: String(op.OperationCode ?? op.operationCode ?? ""),
+      description: (op.Description ?? op.description ?? null) as string | null,
+      sequenceOrder: Number(op.SequenceOrder ?? op.sequenceOrder ?? 0),
+      equipmentCategories: rawCats.map((cat) => ({
+        categoryId: Number(cat.CategoryId ?? cat.categoryId ?? 0),
+        categoryName: String(cat.CategoryName ?? cat.categoryName ?? ""),
+        categorySlug: String(cat.CategorySlug ?? cat.categorySlug ?? ""),
+        isRecommended: Boolean(cat.IsRecommended ?? cat.isRecommended),
+        priority: Number(cat.Priority ?? cat.priority ?? 0),
+      })),
+    };
+  });
+}
+
+// Estimate deterministic rental pricing via POST /api/v1/intelligence/pricing/estimate.
+export async function estimatePricing(payload: {
+  equipmentId?: number;
+  rentalPricePerDay?: number;
+  securityDeposit?: number;
+  rentalDays?: number;
+  startAt?: string;
+  endAt?: string;
+  includeTax?: boolean;
+}): Promise<PricingBreakdown> {
+  const res = await httpClient.post("/intelligence/pricing/estimate", payload);
+  const raw = unwrapEnvelope<Record<string, unknown>>(res.data);
+  const rawLineItems =
+    (raw.lineItems as Array<Record<string, unknown>>) ?? [];
+  return {
+    currencyCode: String(raw.currencyCode ?? "INR"),
+    rentalDays: Number(raw.rentalDays ?? 1),
+    rentalPricePerDay: Number(raw.rentalPricePerDay ?? 0),
+    baseRentalAmount: Number(raw.baseRentalAmount ?? 0),
+    securityDeposit: Number(raw.securityDeposit ?? 0),
+    bookingChargesTotal: Number(raw.bookingChargesTotal ?? 0),
+    serviceFeeAmount: Number(raw.serviceFeeAmount ?? 0),
+    discountTotal: Number(raw.discountTotal ?? 0),
+    taxableAmount: Number(raw.taxableAmount ?? 0),
+    taxRateBps: Number(raw.taxRateBps ?? 0),
+    taxAmount: Number(raw.taxAmount ?? 0),
+    netRentalCost: Number(raw.netRentalCost ?? 0),
+    totalPayable: Number(raw.totalPayable ?? 0),
+    lineItems: rawLineItems.map((li) => ({
+      chargeType: String(li.chargeType ?? ""),
+      description: String(li.description ?? ""),
+      quantity: Number(li.quantity ?? 1),
+      unitPrice: Number(li.unitPrice ?? 0),
+      amount: Number(li.amount ?? 0),
+      isRefundable: Boolean(li.isRefundable),
+    })),
+    priceSource:
+      raw.priceSource === "DATABASE_LISTING"
+        ? "DATABASE_LISTING"
+        : "OWNER_LISTED_INPUT",
+    notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
+  };
 }

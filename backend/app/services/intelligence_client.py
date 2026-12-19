@@ -3,27 +3,36 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.schemas.intelligence import IntelligenceQueryRequest
+from app.schemas.marketplace import PricingEstimateRequest
 
 
 class IntelligenceClient:
-    """Async HTTP client forwarding search and recommendation requests to the intelligence service."""
+    """Async HTTP client forwarding search, recommendation, and pricing requests to the intelligence service."""
 
     @staticmethod
+    # Forward a validated JSON payload to the upstream intelligence microservice.
     async def _post(
         path: str,
-        payload: IntelligenceQueryRequest,
+        payload: BaseModel | dict[str, Any],
         request_id: str | None = None,
+        *,
+        by_alias: bool = False,
     ) -> dict[str, Any]:
         settings = get_settings()
         headers: dict[str, str] = {}
         if request_id:
             headers["X-Request-Id"] = request_id
 
-        request_body = payload.model_dump(exclude_none=True)
+        if isinstance(payload, BaseModel):
+            request_body = payload.model_dump(mode="json", by_alias=by_alias, exclude_none=True)
+        else:
+            request_body = payload
+
         try:
             async with httpx.AsyncClient(
                 base_url=settings.INTELLIGENCE_SERVICE_URL,
@@ -75,6 +84,7 @@ class IntelligenceClient:
         return {"result": body}
 
     @classmethod
+    # Proxy natural-language equipment search to the intelligence service.
     async def search(
         cls,
         payload: IntelligenceQueryRequest,
@@ -83,9 +93,24 @@ class IntelligenceClient:
         return await cls._post("/api/v1/search", payload, request_id=request_id)
 
     @classmethod
+    # Proxy equipment recommendation requests to the intelligence service.
     async def recommend(
         cls,
         payload: IntelligenceQueryRequest,
         request_id: str | None = None,
     ) -> dict[str, Any]:
         return await cls._post("/api/v1/recommend", payload, request_id=request_id)
+
+    @classmethod
+    # Proxy deterministic rental pricing estimate requests to the intelligence service.
+    async def pricing_estimate(
+        cls,
+        payload: PricingEstimateRequest | dict[str, Any],
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await cls._post(
+            "/api/v1/pricing/estimate",
+            payload,
+            request_id=request_id,
+            by_alias=True,
+        )

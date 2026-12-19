@@ -13,6 +13,7 @@ interface EquipmentCardProps {
   className?: string;
 }
 
+// Render an equipment listing card with image, pricing, rating, and save toggle.
 export const EquipmentCard: React.FC<EquipmentCardProps> = ({
   equipment,
   isSaved = false,

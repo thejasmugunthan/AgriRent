@@ -42,6 +42,7 @@ _CONDITION_WEIGHTS: dict[str, int] = {
 }
 
 
+# Convert an optional datetime into naive UTC for consistent comparisons.
 def _to_naive_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
@@ -50,6 +51,7 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
+# Compute great-circle Haversine distance in kilometers between two coordinates.
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     earth_radius_km = 6371.0
     d_lat = math.radians(lat2 - lat1)
@@ -85,6 +87,7 @@ class RecommendationRequest(StrictCamelModel):
     limit: int = Field(default=20, ge=1, le=50)
 
     @model_validator(mode="after")
+    # Validate paired date range and coordinate fields on recommendation requests.
     def validate_dates_and_coords(self) -> RecommendationRequest:
         if self.start_at is not None or self.end_at is not None:
             if self.start_at is None or self.end_at is None:
@@ -174,6 +177,7 @@ class _CategoryMeta:
     matched_operations: list[str]
 
 
+# Run the 10-step explainable equipment recommendation pipeline over AgriRentDB.
 def recommend_equipment(
     db: Session,
     req: RecommendationRequest,
@@ -769,6 +773,7 @@ def recommend_equipment(
             f"Filtered out {over_budget_count} listing(s) exceeding maxPricePerDay={req.max_price_per_day}."
         )
 
+    # Build deterministic sort tuple prioritizing score, category priority, distance, and price.
     def _sort_key(item: RecommendedEquipmentItem) -> tuple[object, ...]:
         meta = category_meta_map.get(item.category_id)
         prio = meta.priority if meta is not None else 99

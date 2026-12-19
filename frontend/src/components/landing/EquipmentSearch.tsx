@@ -25,6 +25,7 @@ const FALLBACK_CATEGORY_OPTIONS = [
 const EXAMPLE_PROMPT =
   "I need a tractor for preparing my paddy field near Coimbatore.";
 
+// Render the landing search bar for keyword, category, location, and rental dates.
 export const EquipmentSearch: React.FC = () => {
   const navigate = useNavigate();
   const [categories, setCategories] = useState<EquipmentCategory[]>([]);

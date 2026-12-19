@@ -16,6 +16,7 @@ const SAMPLE_PROMPTS = [
   "I need a cultivator for five days near Mysuru.",
 ];
 
+// Render the natural-language equipment search and recommendation page.
 export const IntelligentSearchPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();

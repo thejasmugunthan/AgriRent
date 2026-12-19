@@ -217,6 +217,7 @@ class RegionalContextResponse(CamelModel):
     agronomic_disclaimer: str = AGRONOMIC_DISCLAIMER
 
 
+# Build regional agricultural mechanization context with uncertainty disclosures.
 def get_regional_agri_context(
     db: Session | None,
     *,

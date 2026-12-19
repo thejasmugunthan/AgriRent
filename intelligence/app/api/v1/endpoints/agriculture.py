@@ -15,6 +15,7 @@ router = APIRouter(prefix="/agriculture", tags=["Agricultural Context"])
     response_model=ApiResponse[RegionalContextResponse],
     summary="Regional agricultural context for KA, TN, and KL with uncertainty disclosures",
 )
+# Return regional agricultural mechanization context for a state, district, and crop.
 def get_agriculture_context(
     request: Request,
     state_code: str | None = Query(default=None, min_length=2, max_length=10),

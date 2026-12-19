@@ -10,6 +10,7 @@ import { fetchEquipmentListings } from "@/services/marketplaceApi";
 import type { EquipmentListing } from "@/types/marketplace";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
 
+// Render featured published equipment cards fetched from the marketplace API.
 export const FeaturedEquipment: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();

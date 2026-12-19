@@ -103,6 +103,7 @@ const PREVIEW_SCENARIOS: ScenarioExample[] = [
   },
 ];
 
+// Render the interactive AgriRent Intelligence crop-matching preview section.
 export const IntelligenceSection: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();

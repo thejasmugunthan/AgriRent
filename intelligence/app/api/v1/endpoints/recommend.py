@@ -19,6 +19,7 @@ router = APIRouter(prefix="/recommend", tags=["Recommendations"])
     response_model=ApiResponse[RecommendationResponse],
     summary="10-step explainable agricultural equipment recommendation",
 )
+# Run the 10-step explainable equipment recommendation pipeline and return results.
 def get_recommendations(
     payload: RecommendationRequest,
     request: Request,

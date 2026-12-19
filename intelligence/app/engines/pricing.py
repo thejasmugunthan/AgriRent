@@ -17,6 +17,7 @@ from app.schemas.common import CamelModel, StrictCamelModel
 TWO_PLACES = Decimal("0.01")
 
 
+# Round a Decimal monetary amount to two decimal places using HALF_UP.
 def round2(value: Decimal) -> Decimal:
     """Round a Decimal to 2 decimal places using standard financial HALF_UP."""
     return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
@@ -48,6 +49,7 @@ class PricingEstimateRequest(StrictCamelModel):
     include_tax: bool = True
 
     @model_validator(mode="after")
+    # Validate pricing request fields so rate source and rental duration are present.
     def validate_inputs(self) -> PricingEstimateRequest:
         if self.equipment_id is None and self.rental_price_per_day is None:
             raise ValueError(
@@ -91,6 +93,7 @@ class PricingBreakdown(CamelModel):
     notes: list[str] = Field(default_factory=list)
 
 
+# Derive whole rental days from explicit count or start/end timestamps.
 def derive_rental_days(
     rental_days: int | None = None,
     start_at: datetime | None = None,
@@ -107,6 +110,7 @@ def derive_rental_days(
     raise ValueError("Either rentalDays >= 1 or valid startAt/endAt must be supplied.")
 
 
+# Calculate deterministic rental pricing line items, taxes, and totals.
 def calculate_rental_cost(
     *,
     rental_price_per_day: Decimal,
@@ -256,6 +260,7 @@ def calculate_rental_cost(
     )
 
 
+# Estimate equipment rental pricing from DB listing rates or owner-supplied inputs.
 def estimate_equipment_pricing(
     db: Session | None,
     req: PricingEstimateRequest,

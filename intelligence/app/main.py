@@ -18,6 +18,7 @@ logger = logging.getLogger("agrirent.intelligence.main")
 
 
 @asynccontextmanager
+# Initialize logging and database health check on startup, then dispose engine on shutdown.
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(debug=settings.DEBUG)
@@ -34,6 +35,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     engine.dispose()
 
 
+# Construct and configure the FastAPI intelligence application instance.
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(

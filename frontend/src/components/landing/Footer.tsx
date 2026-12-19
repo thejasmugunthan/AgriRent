@@ -37,6 +37,7 @@ const FOOTER_COLUMNS = [
   },
 ] as const;
 
+// Render the site footer with navigation links and contact details.
 export const Footer: React.FC = () => {
   return (
     <footer className="border-t border-white/10 bg-[#0d2b1e] text-white">

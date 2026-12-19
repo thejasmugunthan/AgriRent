@@ -13,6 +13,7 @@ const FARMER_BENEFITS = [
   "Access intelligent recommendations.",
 ] as const;
 
+// Render the farmer value proposition and call-to-action section.
 export const FarmerBenefits: React.FC = () => {
   const navigate = useNavigate();
   const { ref, isVisible } = useScrollReveal<HTMLElement>();

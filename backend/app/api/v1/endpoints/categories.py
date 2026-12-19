@@ -12,6 +12,7 @@ router = APIRouter(prefix="/categories", tags=["Categories"])
 
 
 @router.get("", summary="List active equipment categories with published counts")
+# Return all active equipment categories with published equipment counts.
 def list_categories(
     request: Request,
     db: Session = Depends(get_db),

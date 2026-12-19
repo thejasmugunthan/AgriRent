@@ -9,24 +9,13 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-  define: {
-    // Preserve compatibility for any legacy CRA JSX modules referencing process.env
-    "process.env": {},
-  },
   server: {
     port: 3000,
     proxy: {
       "/api/v1": {
-        target: "http://localhost:8000",
+        target: "http://127.0.0.1:8000",
         changeOrigin: true,
-      },
-      "/api": {
-        target: "http://localhost:5000",
-        changeOrigin: true,
-      },
-      "/uploads": {
-        target: "http://localhost:5000",
-        changeOrigin: true,
+        ws: true,
       },
     },
   },

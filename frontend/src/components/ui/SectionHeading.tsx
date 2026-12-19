@@ -10,6 +10,7 @@ interface SectionHeadingProps {
   className?: string;
 }
 
+// Render a section heading block with eyebrow, title, and optional description.
 export const SectionHeading: React.FC<SectionHeadingProps> = ({
   eyebrow,
   title,
