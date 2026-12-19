@@ -25,75 +25,55 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # ---------------------------------------
       # 1. Checkout repository
-      # ---------------------------------------
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ---------------------------------------
       # 2. Prepare output directory
-      # ---------------------------------------
-
       - name: Prepare build directory
         run: |
           mkdir -p "${RUNNER_TEMP}/odbc-output"
 
-      # ---------------------------------------
       # 3. Build ODBC layer
-      # ---------------------------------------
-
       - name: Build ODBC layer
         run: |
           docker run --rm \
             --platform linux/amd64 \
+            --entrypoint /bin/bash \
             -v "${GITHUB_WORKSPACE}/infrastructure/aws/lambda/layers/odbc:/workspace" \
             -v "${RUNNER_TEMP}/odbc-output:/output" \
             public.ecr.aws/lambda/python:3.11 \
-            bash /workspace/scripts/build-layer.sh
+            /workspace/scripts/build-layer.sh
 
-      # ---------------------------------------
       # 4. Validate ODBC layer
-      # ---------------------------------------
-
       - name: Validate ODBC layer
         run: |
           docker run --rm \
             --platform linux/amd64 \
+            --entrypoint /bin/bash \
             -v "${GITHUB_WORKSPACE}/infrastructure/aws/lambda/layers/odbc:/workspace" \
             -v "${RUNNER_TEMP}/odbc-output:/output" \
             public.ecr.aws/lambda/python:3.11 \
-            bash /workspace/scripts/validate-layer.sh
+            /workspace/scripts/validate-layer.sh
 
-      # ---------------------------------------
       # 5. Package layer
-      # ---------------------------------------
-
       - name: Package ODBC layer
         run: |
           cd "${RUNNER_TEMP}/odbc-output/layer"
 
           zip -r9 ../odbc-layer.zip .
 
-          echo "ODBC layer ZIP created."
-
+          echo "Layer package created:"
           ls -lh ../odbc-layer.zip
 
-      # ---------------------------------------
       # 6. Configure AWS credentials
-      # ---------------------------------------
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # ---------------------------------------
       # 7. Publish Lambda Layer
-      # ---------------------------------------
-
       - name: Publish ODBC Lambda Layer
         id: publish-layer
         run: |
@@ -109,28 +89,19 @@ jobs:
           LAYER_ARN=$(echo "$RESPONSE" | jq -r '.LayerVersionArn')
 
           if [ -z "$LAYER_ARN" ] || [ "$LAYER_ARN" = "null" ]; then
-            echo "ERROR: Failed to publish Lambda layer."
+            echo "ERROR: Layer publication failed."
             exit 1
           fi
 
           echo "layer_arn=$LAYER_ARN" >> "$GITHUB_OUTPUT"
 
-      # ---------------------------------------
       # 8. Display published layer
-      # ---------------------------------------
-
       - name: Display published layer
         run: |
-          echo "=================================="
-          echo "AgriRent ODBC Layer Published"
-          echo "=================================="
-          echo "Layer ARN: ${{ steps.publish-layer.outputs.layer_arn }}"
-          echo "=================================="
+          echo "Published Layer:"
+          echo "${{ steps.publish-layer.outputs.layer_arn }}"
 
-      # ---------------------------------------
-      # 9. Upload build artifact
-      # ---------------------------------------
-
+      # 9. Upload artifact
       - name: Upload ODBC layer artifact
         uses: actions/upload-artifact@v4
         with:
