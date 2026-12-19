@@ -9,27 +9,23 @@ echo "======================================"
 OUTPUT_DIR="/output"
 LAYER_DIR="${OUTPUT_DIR}/layer"
 
-DRIVER_NAME="ODBC Driver 18 for SQL Server"
 DRIVER_ROOT="/opt/microsoft/msodbcsql18"
 
-echo "[1/8] Preparing output directory..."
-
-# Do not delete the mounted /output directory.
 mkdir -p "${OUTPUT_DIR}"
-find "${OUTPUT_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+find "${OUTPUT_DIR}" \
+    -mindepth 1 \
+    -maxdepth 1 \
+    -exec rm -rf -- {} +
 
 mkdir -p "${LAYER_DIR}/lib"
 mkdir -p "${LAYER_DIR}/microsoft"
-mkdir -p "${LAYER_DIR}/bin"
 
-echo "[2/8] Checking build environment..."
+echo "[1/7] Checking Amazon Linux version..."
 
-if ! command -v yum >/dev/null 2>&1; then
-    echo "ERROR: yum is unavailable."
-    exit 1
-fi
+cat /etc/os-release
 
-echo "[3/8] Installing required packages..."
+echo "[2/7] Installing build dependencies..."
 
 yum install -y \
     curl \
@@ -40,36 +36,34 @@ yum install -y \
     unixODBC \
     unixODBC-devel
 
-echo "[4/8] Configuring Microsoft repository..."
+echo "[3/7] Configuring Microsoft repository..."
 
 curl -fsSL \
     https://packages.microsoft.com/config/rhel/7/prod.repo \
     -o /etc/yum.repos.d/mssql-release.repo
 
-echo "[5/8] Installing Microsoft ODBC Driver 18..."
+echo "[4/7] Checking OpenSSL packages..."
+
+rpm -qa | grep -E 'openssl.*libs' || true
+
+echo "[5/7] Installing Microsoft ODBC Driver 18..."
 
 ACCEPT_EULA=Y yum install -y msodbcsql18
 
-if [ ! -d "${DRIVER_ROOT}" ]; then
-    echo "ERROR: Microsoft ODBC Driver installation failed."
-    exit 1
-fi
-
-echo "[6/8] Locating Microsoft driver..."
+echo "[6/7] Locating driver..."
 
 DRIVER_PATH=$(find "${DRIVER_ROOT}" \
-    -type f \
     -name "libmsodbcsql-18*.so*" \
-    | head -n 1)
+    -type f | head -n 1)
 
 if [ -z "${DRIVER_PATH}" ]; then
-    echo "ERROR: Microsoft ODBC driver library not found."
+    echo "ERROR: ODBC driver not found."
     exit 1
 fi
 
-echo "Driver found: ${DRIVER_PATH}"
+echo "Driver: ${DRIVER_PATH}"
 
-echo "[7/8] Copying driver and unixODBC libraries..."
+echo "[7/7] Preparing layer..."
 
 cp -a "${DRIVER_ROOT}" "${LAYER_DIR}/microsoft/"
 
@@ -83,19 +77,13 @@ do
     fi
 done
 
-echo "[8/8] Creating ODBC configuration..."
-
-ACTUAL_DRIVER_NAME=$(basename "${DRIVER_PATH}")
+DRIVER_FILENAME=$(basename "${DRIVER_PATH}")
 
 cat > "${LAYER_DIR}/odbcinst.ini" <<EOF
-[${DRIVER_NAME}]
+[ODBC Driver 18 for SQL Server]
 Description=Microsoft ODBC Driver 18 for SQL Server
-Driver=/opt/microsoft/msodbcsql18/lib64/${ACTUAL_DRIVER_NAME}
+Driver=/opt/microsoft/msodbcsql18/lib64/${DRIVER_FILENAME}
 UsageCount=1
 EOF
 
-echo "======================================"
-echo " Initial ODBC layer build completed"
-echo "======================================"
-
-find "${LAYER_DIR}" -maxdepth 3 -type f
+echo "ODBC layer preparation completed."
