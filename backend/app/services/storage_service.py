@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from pathlib import Path
@@ -10,7 +11,10 @@ from app.core.exceptions import AppException
 from app.schemas.uploads import UploadedFileData
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
+UPLOAD_DIR = Path(
+    os.getenv("UPLOAD_DIR")
+    or ("/tmp/uploads" if os.getenv("AWS_LAMBDA_FUNCTION_NAME") else Path(__file__).resolve().parents[2] / "uploads")
+)
 
 _EXTENSION_MEDIA_TYPES: dict[str, str] = {
     ".jpg": "image/jpeg",
