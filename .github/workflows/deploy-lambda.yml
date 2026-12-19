@@ -5,7 +5,7 @@ name: Deploy AgriRent Backend to AWS Lambda
     branches:
       - main
     paths:
-      - 'Backend/**'
+      - 'backend/**'
       - '.github/workflows/deploy-lambda.yml'
 
   workflow_dispatch:
@@ -13,46 +13,91 @@ name: Deploy AgriRent Backend to AWS Lambda
 permissions:
   contents: read
   id-token: write
+
 jobs:
-  build:
-    name: Build Lambda deployment package
+  build-and-deploy:
+    name: Build and Deploy FastAPI to AWS Lambda
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Setup Python
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
+      # 3. Upgrade pip
       - name: Upgrade pip
         run: |
           python -m pip install --upgrade pip
 
+      # 4. Install backend dependencies
       - name: Install backend dependencies
-        working-directory: Backend
+        working-directory: backend
         run: |
           mkdir -p package
-          pip install -r requirements.txt -t package/
+          python -m pip install -r requirements.txt -t package/
 
+      # 5. Verify dependencies
       - name: Verify installed dependencies
-        working-directory: Backend
+        working-directory: backend
         run: |
           test -d package
           python -c "import os; print('Installed packages:', len(os.listdir('package')))"
 
+      # 6. Copy application files
       - name: Copy application files
-        working-directory: Backend
+        working-directory: backend
         run: |
           cp lambda_handler.py package/
           cp -r app package/
 
+      # 7. Create deployment ZIP
       - name: Create deployment ZIP
-        working-directory: Backend
+        working-directory: backend
         run: |
           cd package
-          zip -r ../deployment.zip .
+          zip -qr ../deployment.zip .
           cd ..
           ls -lh deployment.zip
+
+      # 8. Configure AWS credentials using OIDC
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      # 9. Deploy ZIP to AWS Lambda
+      - name: Deploy to AWS Lambda
+        run: |
+          aws lambda update-function-code \
+            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
+            --zip-file fileb://backend/deployment.zip
+
+      # 10. Wait for deployment
+      - name: Wait for Lambda update
+        run: |
+          aws lambda wait function-updated \
+            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}"
+
+      # 11. Configure FastAPI Lambda handler
+      - name: Configure Lambda handler
+        run: |
+          aws lambda update-function-configuration \
+            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
+            --handler lambda_handler.handler
+
+      # 12. Verify Lambda configuration
+      - name: Verify Lambda deployment
+        run: |
+          aws lambda wait function-updated \
+            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}"
+
+          aws lambda get-function-configuration \
+            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
+            --query '{FunctionName:FunctionName,Runtime:Runtime,Handler:Handler,State:State,LastUpdateStatus:LastUpdateStatus}'
