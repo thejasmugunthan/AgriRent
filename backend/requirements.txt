@@ -1,0 +1,11 @@
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+sqlalchemy==2.0.59
+pyodbc==5.5.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-jose[cryptography]==3.5.0
+pwdlib[argon2,bcrypt]==0.4.2
+email-validator==2.4.0
+python-multipart==0.0.37
+httpx==0.29.0

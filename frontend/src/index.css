@@ -1,3 +1,5 @@
+@import "./styles/tokens.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -5,14 +7,23 @@
 @layer base {
   body {
     @apply m-0 antialiased;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-      'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-      sans-serif;
+    background-color: var(--color-warm-ivory);
+    color: var(--color-ink-primary);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
   }
 
   code {
-    font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-      monospace;
+    font-family: source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
   }
 
   * {
@@ -21,6 +32,22 @@
 }
 
 @layer components {
+  .agri-container {
+    @apply mx-auto w-full max-w-container px-4 sm:px-6 lg:px-8;
+  }
+
+  /* Subtle topographic agricultural field survey contours */
+  .agri-topo-ivory {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='640' viewBox='0 0 640 640' fill='none'%3E%3Cpath d='M-40 160C110 95 220 235 370 165C500 105 560 40 690 110' stroke='%23123C2A' stroke-opacity='0.055' stroke-width='1.2'/%3E%3Cpath d='M-40 245C130 185 245 315 395 245C520 185 575 125 690 190' stroke='%23123C2A' stroke-opacity='0.045' stroke-width='1.2'/%3E%3Cpath d='M-40 335C140 280 265 400 415 330C545 270 595 215 690 275' stroke='%23123C2A' stroke-opacity='0.04' stroke-width='1.2'/%3E%3Cpath d='M-40 430C155 375 280 495 435 425C560 365 605 315 690 370' stroke='%23123C2A' stroke-opacity='0.035' stroke-width='1.2'/%3E%3C/svg%3E");
+    background-size: 640px 640px;
+  }
+
+  .agri-topo-dark {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='640' viewBox='0 0 640 640' fill='none'%3E%3Cpath d='M-40 140C110 75 220 215 370 145C500 85 560 20 690 90' stroke='%23C5DC83' stroke-opacity='0.08' stroke-width='1.2'/%3E%3Cpath d='M-40 250C130 190 245 320 395 250C520 190 575 130 690 195' stroke='%23C5DC83' stroke-opacity='0.06' stroke-width='1.2'/%3E%3Cpath d='M-40 365C140 310 265 430 415 360C545 300 595 245 690 305' stroke='%23C5DC83' stroke-opacity='0.05' stroke-width='1.2'/%3E%3C/svg%3E");
+    background-size: 640px 640px;
+  }
+
+  /* Preserve legacy utility classes used by existing JSX pages */
   .btn-primary {
     @apply bg-primary-600 hover:bg-primary-700 text-white font-semibold py-2.5 px-6 rounded-lg transition-all duration-200 shadow-md hover:shadow-lg;
   }
@@ -36,4 +63,31 @@
   .card {
     @apply bg-white rounded-xl shadow-md p-6 transition-all duration-200 hover:shadow-lg;
   }
+}
+
+@keyframes agri-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hero-in {
+  animation: agri-fade-up 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reveal-section {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-section[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
 }
