@@ -12,21 +12,24 @@ LAYER_DIR="${OUTPUT_DIR}/layer"
 DRIVER_NAME="ODBC Driver 18 for SQL Server"
 DRIVER_ROOT="/opt/microsoft/msodbcsql18"
 
-# Clean previous build
-rm -rf "${OUTPUT_DIR}"
+echo "[1/8] Preparing output directory..."
+
+# Do not delete the mounted /output directory.
+mkdir -p "${OUTPUT_DIR}"
+find "${OUTPUT_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 
 mkdir -p "${LAYER_DIR}/lib"
 mkdir -p "${LAYER_DIR}/microsoft"
 mkdir -p "${LAYER_DIR}/bin"
 
-echo "[1/8] Checking build environment..."
+echo "[2/8] Checking build environment..."
 
 if ! command -v yum >/dev/null 2>&1; then
     echo "ERROR: yum is unavailable."
     exit 1
 fi
 
-echo "[2/8] Installing required packages..."
+echo "[3/8] Installing required packages..."
 
 yum install -y \
     curl \
@@ -37,13 +40,13 @@ yum install -y \
     unixODBC \
     unixODBC-devel
 
-echo "[3/8] Configuring Microsoft repository..."
+echo "[4/8] Configuring Microsoft repository..."
 
 curl -fsSL \
     https://packages.microsoft.com/config/rhel/7/prod.repo \
     -o /etc/yum.repos.d/mssql-release.repo
 
-echo "[4/8] Installing Microsoft ODBC Driver 18..."
+echo "[5/8] Installing Microsoft ODBC Driver 18..."
 
 ACCEPT_EULA=Y yum install -y msodbcsql18
 
@@ -52,7 +55,7 @@ if [ ! -d "${DRIVER_ROOT}" ]; then
     exit 1
 fi
 
-echo "[5/8] Locating Microsoft driver..."
+echo "[6/8] Locating Microsoft driver..."
 
 DRIVER_PATH=$(find "${DRIVER_ROOT}" \
     -type f \
@@ -66,11 +69,9 @@ fi
 
 echo "Driver found: ${DRIVER_PATH}"
 
-echo "[6/8] Copying Microsoft ODBC driver..."
+echo "[7/8] Copying driver and unixODBC libraries..."
 
 cp -a "${DRIVER_ROOT}" "${LAYER_DIR}/microsoft/"
-
-echo "[7/8] Copying unixODBC libraries..."
 
 for library in \
     /usr/lib64/libodbc.so* \
@@ -93,13 +94,8 @@ Driver=/opt/microsoft/msodbcsql18/lib64/${ACTUAL_DRIVER_NAME}
 UsageCount=1
 EOF
 
-echo "Checking ODBC installation..."
-
-odbcinst -q -d || true
-
 echo "======================================"
-echo " Initial layer build completed"
+echo " Initial ODBC layer build completed"
 echo "======================================"
 
-echo "Layer directory: ${LAYER_DIR}"
-echo "Driver: ${ACTUAL_DRIVER_NAME}"
+find "${LAYER_DIR}" -maxdepth 3 -type f
