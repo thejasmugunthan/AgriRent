@@ -33,6 +33,7 @@ yum install -y \
     findutils \
     file \
     binutils \
+    yum-utils \
     unixODBC \
     unixODBC-devel
 
@@ -46,9 +47,14 @@ echo "[4/7] Checking OpenSSL packages..."
 
 rpm -qa | grep -E 'openssl.*libs' || true
 
-echo "[5/7] Installing Microsoft ODBC Driver 18..."
+echo "[5/7] Downloading and installing Microsoft ODBC Driver 18..."
 
-ACCEPT_EULA=Y yum install -y msodbcsql18
+# Preserve Amazon Linux 2's openssl-snapsafe-libs (same ABI as Lambda runtime)
+# instead of letting yum pull conflicting openssl-libs.
+rm -f /tmp/msodbcsql18-*.rpm
+yumdownloader --destdir=/tmp msodbcsql18
+ACCEPT_EULA=Y rpm -ivh --nodeps /tmp/msodbcsql18-*.rpm
+rm -f /tmp/msodbcsql18-*.rpm
 
 echo "[6/7] Locating driver..."
 
