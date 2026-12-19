@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import QueuePool
+from sqlalchemy.pool import NullPool, QueuePool
 
 from app.core.config import Settings, get_settings
 
@@ -21,9 +21,16 @@ class Base(DeclarativeBase):
     """
 
 
-# Create the SQLAlchemy SQL Server engine with connection pooling.
+# Create the SQLAlchemy SQL Server engine with connection pooling (or NullPool on Lambda).
 def create_sqlserver_engine(settings: Settings | None = None) -> Engine:
     cfg = settings or get_settings()
+    if cfg.DB_USE_NULL_POOL:
+        return create_engine(
+            cfg.sqlalchemy_database_url,
+            poolclass=NullPool,
+            echo=cfg.DB_ECHO,
+            future=True,
+        )
     return create_engine(
         cfg.sqlalchemy_database_url,
         poolclass=QueuePool,
