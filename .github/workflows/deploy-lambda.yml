@@ -1,4 +1,4 @@
-```yaml
+
 name: Deploy AgriRent Backend to AWS Lambda
 
 'on':
@@ -158,4 +158,3 @@ jobs:
           aws lambda get-function-configuration \
             --function-name "${{ secrets.AWS_LAMBDA_FUNCTION }}" \
             --query '{FunctionName:FunctionName,Runtime:Runtime,Handler:Handler,State:State,LastUpdateStatus:LastUpdateStatus}'
-```
