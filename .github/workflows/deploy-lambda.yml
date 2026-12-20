@@ -35,19 +35,31 @@ jobs:
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
 
-      # 4. Install backend dependencies
+      # 4. Install backend dependencies inside Lambda Python 3.11 (Amazon Linux 2)
       - name: Install backend dependencies
         working-directory: backend
         run: |
+          rm -rf package deployment.zip
           mkdir -p package
-          python -m pip install -r requirements.txt -t package/
+          docker run --rm \
+            --platform linux/amd64 \
+            --entrypoint /bin/bash \
+            -v "${PWD}:/var/task" \
+            public.ecr.aws/lambda/python:3.11 \
+            -c "python3 -m pip install --no-cache-dir --upgrade pip && python3 -m pip install --no-cache-dir -r requirements.txt -t package/"
 
-      # 5. Verify dependencies
+      # 5. Verify native dependencies & hashers in Lambda runtime
       - name: Verify installed dependencies
         working-directory: backend
         run: |
           test -d package
-          python -c "import os; print('Installed packages:', len(os.listdir('package')))"
+          docker run --rm \
+            --platform linux/amd64 \
+            --entrypoint /bin/bash \
+            -e PYTHONPATH=/var/task/package \
+            -v "${PWD}:/var/task:ro" \
+            public.ecr.aws/lambda/python:3.11 \
+            -c 'python3 -c "import bcrypt, argon2, cryptography, pyodbc, mangum, fastapi; from pwdlib.hashers.bcrypt import BcryptHasher; from pwdlib.hashers.argon2 import Argon2Hasher; b = BcryptHasher(); h = b.hash(\"agrirent-test\"); assert b.verify(\"agrirent-test\", h); print(\"Native imports & BcryptHasher OK\")"'
 
       # 6. Copy application files
       - name: Copy application files
@@ -56,12 +68,22 @@ jobs:
           cp lambda_handler.py package/
           cp -r app package/
 
-      # 7. Create deployment ZIP
+      # 7. Create deployment ZIP (excluding caches, tests, and local env files)
       - name: Create deployment ZIP
         working-directory: backend
         run: |
           cd package
-          zip -qr ../deployment.zip .
+          zip -qr ../deployment.zip . \
+            -x "__pycache__/*" \
+            -x "*/__pycache__/*" \
+            -x "*.pyc" \
+            -x "*.pyo" \
+            -x ".pytest_cache/*" \
+            -x "*/.pytest_cache/*" \
+            -x "tests/*" \
+            -x "*/tests/*" \
+            -x ".env" \
+            -x "*/.env"
           cd ..
           ls -lh deployment.zip
 
