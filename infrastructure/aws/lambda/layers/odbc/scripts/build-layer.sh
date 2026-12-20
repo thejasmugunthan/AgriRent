@@ -70,30 +70,37 @@ yum install -y \
 # 4. Import Microsoft signing key
 # --------------------------------------------------
 
-echo "[4/8] Configuring Microsoft repository..."
+echo "[4/7] Checking architecture..."
 
-# Download Microsoft's signing key
-curl -fsSL \
-    https://packages.microsoft.com/keys/microsoft.asc \
-    -o /tmp/microsoft.asc
+DRIVER_PATH="${LAYER_DIR}/microsoft/msodbcsql18/lib64/libmsodbcsql-18.4.so.1.1"
 
-# Import Microsoft's signing key
-rpm --import /tmp/microsoft.asc
+python3 - "${DRIVER_PATH}" <<'PY'
+import struct
+import sys
 
-# Configure Microsoft repository
-cat > /etc/yum.repos.d/mssql-release.repo <<'EOF'
-[packages-microsoft-com-prod]
-name=Microsoft Production
-baseurl=https://packages.microsoft.com/rhel/7/prod/
-enabled=1
-gpgcheck=1
-repo_gpgcheck=0
-gpgkey=file:///tmp/microsoft.asc
-EOF
+path = sys.argv[1]
 
-# Refresh repository metadata
-yum clean all
-yum makecache
+with open(path, "rb") as f:
+    header = f.read(20)
+
+if len(header) < 20 or header[:4] != b"\x7fELF":
+    raise SystemExit("ERROR: Invalid ELF binary")
+
+if header[4] != 2:
+    raise SystemExit("ERROR: Expected 64-bit ELF binary")
+
+if header[5] != 1:
+    raise SystemExit("ERROR: Expected little-endian ELF binary")
+
+machine = struct.unpack("<H", header[18:20])[0]
+
+if machine != 62:
+    raise SystemExit(
+        f"ERROR: Expected x86_64 architecture (62), got {machine}"
+    )
+
+print("Architecture verified: Linux x86_64")
+PY
 
 # --------------------------------------------------
 # 5. Download and verify Microsoft ODBC Driver
