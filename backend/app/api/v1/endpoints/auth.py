@@ -18,12 +18,13 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 # Set the httpOnly refresh token cookie on the outgoing HTTP response.
 def _set_refresh_cookie(response: Response, raw_token: str) -> None:
     settings = get_settings()
+    is_deployed = settings.ENVIRONMENT in ("production", "staging")
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=raw_token,
         httponly=True,
-        secure=settings.ENVIRONMENT in ("production", "staging"),
-        samesite="lax",
+        secure=is_deployed,
+        samesite="none" if is_deployed else "lax",
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
         path="/",
     )
@@ -32,12 +33,13 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
 # Clear the httpOnly refresh token cookie on the outgoing HTTP response.
 def _clear_refresh_cookie(response: Response) -> None:
     settings = get_settings()
+    is_deployed = settings.ENVIRONMENT in ("production", "staging")
     response.delete_cookie(
         key=REFRESH_COOKIE_NAME,
         path="/",
         httponly=True,
-        secure=settings.ENVIRONMENT in ("production", "staging"),
-        samesite="lax",
+        secure=is_deployed,
+        samesite="none" if is_deployed else "lax",
     )
 
 
