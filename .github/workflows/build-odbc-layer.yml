@@ -18,23 +18,37 @@ env:
   AWS_REGION: ap-south-1
   LAYER_NAME: agrirent-odbc-layer
   LAMBDA_RUNTIME: python3.11
+  LAMBDA_FUNCTION_NAME: agrirent-backend
 
 jobs:
+
   build-and-publish:
+
     name: Build and Publish ODBC Layer
+
     runs-on: ubuntu-latest
 
     steps:
+
+      # ---------------------------------------------
       # 1. Checkout repository
+      # ---------------------------------------------
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Prepare output directory
+      # ---------------------------------------------
+      # 2. Prepare build directory
+      # ---------------------------------------------
+
       - name: Prepare build directory
         run: |
           mkdir -p "${RUNNER_TEMP}/odbc-output"
 
+      # ---------------------------------------------
       # 3. Build ODBC layer
+      # ---------------------------------------------
+
       - name: Build ODBC layer
         run: |
           docker run --rm \
@@ -45,7 +59,10 @@ jobs:
             public.ecr.aws/lambda/python:3.11 \
             /workspace/scripts/build-layer.sh
 
+      # ---------------------------------------------
       # 4. Validate ODBC layer
+      # ---------------------------------------------
+
       - name: Validate ODBC layer
         run: |
           docker run --rm \
@@ -56,7 +73,10 @@ jobs:
             public.ecr.aws/lambda/python:3.11 \
             /workspace/scripts/validate-layer.sh
 
+      # ---------------------------------------------
       # 5. Package layer
+      # ---------------------------------------------
+
       - name: Package ODBC layer
         run: |
           cd "${RUNNER_TEMP}/odbc-output/layer"
@@ -66,42 +86,117 @@ jobs:
           echo "Layer package created:"
           ls -lh ../odbc-layer.zip
 
+      # ---------------------------------------------
       # 6. Configure AWS credentials
+      # ---------------------------------------------
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # 7. Publish Lambda Layer
+      # ---------------------------------------------
+      # 7. Verify AWS identity
+      # ---------------------------------------------
+
+      - name: Verify AWS identity
+        run: |
+          aws sts get-caller-identity
+
+      # ---------------------------------------------
+      # 8. Publish Lambda layer
+      # ---------------------------------------------
+
       - name: Publish ODBC Lambda Layer
         id: publish-layer
         run: |
+
           RESPONSE=$(aws lambda publish-layer-version \
             --layer-name "${LAYER_NAME}" \
-            --description "AgriRent SQL Server ODBC Driver 18 - Python 3.11" \
+            --description "AgriRent SQL Server ODBC Driver 18 - Python 3.11 x86_64" \
             --zip-file "fileb://${RUNNER_TEMP}/odbc-output/odbc-layer.zip" \
             --compatible-runtimes "${LAMBDA_RUNTIME}" \
             --compatible-architectures x86_64)
 
-          echo "$RESPONSE"
+          echo "${RESPONSE}"
 
-          LAYER_ARN=$(echo "$RESPONSE" | jq -r '.LayerVersionArn')
+          LAYER_ARN=$(echo "${RESPONSE}" | jq -r '.LayerVersionArn')
 
-          if [ -z "$LAYER_ARN" ] || [ "$LAYER_ARN" = "null" ]; then
+          if [ -z "${LAYER_ARN}" ] || [ "${LAYER_ARN}" = "null" ]; then
             echo "ERROR: Layer publication failed."
             exit 1
           fi
 
-          echo "layer_arn=$LAYER_ARN" >> "$GITHUB_OUTPUT"
+          echo "layer_arn=${LAYER_ARN}" >> "${GITHUB_OUTPUT}"
 
-      # 8. Display published layer
+      # ---------------------------------------------
+      # 9. Attach layer to Lambda
+      # ---------------------------------------------
+
+      - name: Attach ODBC layer to Lambda
+        env:
+          NEW_LAYER_ARN: ${{ steps.publish-layer.outputs.layer_arn }}
+        run: |
+
+          echo "Fetching current Lambda layers..."
+
+          CURRENT_LAYERS=$(aws lambda get-function-configuration \
+            --function-name "${LAMBDA_FUNCTION_NAME}" \
+            --query 'Layers[].Arn' \
+            --output json)
+
+          echo "Current layers:"
+          echo "${CURRENT_LAYERS}"
+
+          # Preserve existing layers while replacing the
+          # previous version of the AgriRent ODBC layer.
+
+          UPDATED_LAYERS=$(echo "${CURRENT_LAYERS}" | jq \
+            --arg layer "${LAYER_NAME}" \
+            --arg new "${NEW_LAYER_ARN}" \
+            '[.[] | select(contains(":layer:" + $layer + ":") | not)] + [$new]')
+
+          echo "Updated layers:"
+          echo "${UPDATED_LAYERS}"
+
+          LAYER_ARGUMENTS=$(echo "${UPDATED_LAYERS}" | jq -r '.[]')
+
+          if [ -z "${LAYER_ARGUMENTS}" ]; then
+            echo "ERROR: No Lambda layers found."
+            exit 1
+          fi
+
+          aws lambda update-function-configuration \
+            --function-name "${LAMBDA_FUNCTION_NAME}" \
+            --layers ${LAYER_ARGUMENTS}
+
+          echo "Waiting for Lambda update..."
+
+          aws lambda wait function-updated \
+            --function-name "${LAMBDA_FUNCTION_NAME}"
+
+          echo "ODBC layer attached successfully."
+
+      # ---------------------------------------------
+      # 10. Display published layer
+      # ---------------------------------------------
+
       - name: Display published layer
         run: |
-          echo "Published Layer:"
+          echo "Published layer:"
           echo "${{ steps.publish-layer.outputs.layer_arn }}"
 
-      # 9. Upload artifact
+          echo "Lambda configuration:"
+          aws lambda get-function-configuration \
+            --function-name "${LAMBDA_FUNCTION_NAME}" \
+            --query '{FunctionName:FunctionName,Runtime:Runtime,Layers:Layers[*].Arn}' \
+            --output json
+
+      # ---------------------------------------------
+      # 11. Upload artifact
+      # ---------------------------------------------
+
       - name: Upload ODBC layer artifact
         uses: actions/upload-artifact@v4
         with:
