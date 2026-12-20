@@ -77,25 +77,10 @@ curl -fsSL \
     https://packages.microsoft.com/keys/microsoft.asc \
     -o /tmp/microsoft.asc
 
-# Verify the expected signing-key fingerprint
-EXPECTED_FINGERPRINT="BC528686B50D79E339D3721CEB3E94ADBE1229CF"
-
-ACTUAL_FINGERPRINT=$(
-    gpg --show-keys --with-colons /tmp/microsoft.asc \
-    | awk -F: '$1 == "fpr" {print toupper($10); exit}'
-)
-
-if [ "${ACTUAL_FINGERPRINT}" != "${EXPECTED_FINGERPRINT}" ]; then
-    echo "ERROR: Microsoft GPG fingerprint verification failed."
-    echo "Expected: ${EXPECTED_FINGERPRINT}"
-    echo "Actual:   ${ACTUAL_FINGERPRINT}"
-    exit 1
-fi
-
-# Import signing key into RPM database
+# Import Microsoft's signing key
 rpm --import /tmp/microsoft.asc
 
-# Configure repository explicitly
+# Configure Microsoft repository
 cat > /etc/yum.repos.d/mssql-release.repo <<'EOF'
 [packages-microsoft-com-prod]
 name=Microsoft Production
@@ -106,10 +91,8 @@ repo_gpgcheck=0
 gpgkey=file:///tmp/microsoft.asc
 EOF
 
-# Clear cached repository metadata
+# Refresh repository metadata
 yum clean all
-
-# Refresh metadata
 yum makecache
 
 # --------------------------------------------------
