@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 set -Eeuo pipefail
@@ -126,14 +125,20 @@ echo "Downloaded RPM: ${RPM_FILE}"
 
 echo "Verifying RPM signature..."
 
-rpm --checksig "${RPM_FILE}"
+CHECKSIG_OUTPUT=$(rpm --checksig "${RPM_FILE}" 2>&1)
+echo "${CHECKSIG_OUTPUT}"
+
+if echo "${CHECKSIG_OUTPUT}" | grep -Eqi "NOT OK|MISSING KEYS|BAD"; then
+    echo "ERROR: RPM signature verification failed."
+    exit 1
+fi
 
 echo "Inspecting RPM dependencies..."
 
 rpm -qpR "${RPM_FILE}"
 
 # --------------------------------------------------
-# 6. Extract Microsoft ODBC Driver
+# 6. Extract Microsoft ODBC Driver (no rpm --nodeps)
 # --------------------------------------------------
 
 echo "[6/8] Extracting Microsoft ODBC Driver..."
@@ -145,9 +150,7 @@ echo "[6/8] Extracting Microsoft ODBC Driver..."
 
 if [ ! -d "${DRIVER_ROOT}" ]; then
     echo "ERROR: Extracted Microsoft ODBC Driver directory not found."
-
     find "${EXTRACT_DIR}" -maxdepth 6 -type d
-
     exit 1
 fi
 
@@ -173,10 +176,10 @@ echo "[7/8] Preparing Lambda layer..."
 # Copy Microsoft ODBC Driver
 cp -a "${DRIVER_ROOT}" "${LAYER_DIR}/microsoft/"
 
-# Microsoft ODBC Driver 18.4+ EULA acceptance
+# Microsoft ODBC Driver 18.4+ EULA acceptance marker
 touch "${LAYER_DIR}/microsoft/msodbcsql18/ACCEPT_EULA"
 
-# Copy unixODBC libraries
+# Copy unixODBC and libltdl runtime libraries (avoid bundling glibc/system core libs)
 for library in \
     /usr/lib64/libodbc.so* \
     /usr/lib64/libodbcinst.so* \
@@ -207,7 +210,7 @@ if [ -z "${LAYER_DRIVER_PATH}" ]; then
     exit 1
 fi
 
-# Configure ODBC Driver registration
+# Configure ODBC Driver registration for Lambda (/opt mount point)
 DRIVER_FILENAME=$(basename "${LAYER_DRIVER_PATH}")
 
 cat > "${LAYER_DIR}/odbcinst.ini" <<EOF
@@ -218,10 +221,10 @@ UsageCount=1
 EOF
 
 # --------------------------------------------------
-# 8. Validate architecture and build summary
+# 8. Validate architecture and print build summary
 # --------------------------------------------------
 
-echo "[8/8] Validating layer..."
+echo "[8/8] Validating driver ELF architecture..."
 
 python3 - "${LAYER_DRIVER_PATH}" <<'PY'
 import struct
@@ -251,12 +254,6 @@ if machine != 62:
 print("Microsoft ODBC Driver architecture: Linux x86_64")
 PY
 
-# --------------------------------------------------
-# 8. Build summary
-# --------------------------------------------------
-
-echo "[8/8] Build summary..."
-
 echo ""
 echo "======================================"
 echo " BUILD SUMMARY"
@@ -264,33 +261,7 @@ echo "======================================"
 
 echo ""
 echo "Layer structure:"
-
-find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \)
-
-echo ""
-echo "Driver:"
-echo "${DRIVER_FILENAME}"
-
-echo ""
-echo "Layer size:"
-du -sh "${LAYER_DIR}"
-
-echo ""
-echo "ODBC layer preparation completed successfully."# --------------------------------------------------
-# 8. Build summary
-# --------------------------------------------------
-
-echo "[8/8] Build summary..."
-
-echo ""
-echo "======================================"
-echo " BUILD SUMMARY"
-echo "======================================"
-
-echo ""
-echo "Layer structure:"
-
-find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \)
+find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \) | sort
 
 echo ""
 echo "Driver:"

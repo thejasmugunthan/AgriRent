@@ -1,4 +1,3 @@
-```bash
 #!/bin/bash
 
 set -Eeuo pipefail
@@ -55,7 +54,7 @@ fi
 echo "unixODBC libraries found."
 
 # --------------------------------------------------
-# 3. Check Microsoft ODBC Driver
+# 3. Check Microsoft ODBC Driver (dynamic discovery)
 # --------------------------------------------------
 
 echo "[3/7] Checking Microsoft ODBC Driver..."
@@ -69,21 +68,19 @@ DRIVER_FILE=$(find \
 
 if [ -z "${DRIVER_FILE}" ]; then
     echo "ERROR: Microsoft ODBC Driver 18 missing."
-
     find "${LAYER_DIR}/microsoft" -maxdepth 5 -print
-
     exit 1
 fi
 
 echo "Driver found: ${DRIVER_FILE}"
 
 # --------------------------------------------------
-# 4. Check architecture
+# 4. Check ELF architecture via Python (no file cmd)
 # --------------------------------------------------
 
 echo "[4/7] Checking architecture..."
 
-python3 - "${ODBC_LIBRARY}" "${DRIVER_FILE}" <<'PY'
+python3 - "${ODBC_LIBRARY}" "${ODBCINST_LIBRARY}" "${DRIVER_FILE}" <<'PY'
 import struct
 import sys
 
@@ -111,7 +108,6 @@ def validate_elf(path):
         )
 
     print(f"Architecture verified: x86_64 - {path}")
-
 
 for binary in sys.argv[1:]:
     validate_elf(binary)
@@ -144,7 +140,6 @@ if ! grep -Fq "Driver=${EXPECTED_DRIVER_PATH}" "${ODBC_CONFIG}"; then
 fi
 
 echo "ODBC configuration verified."
-
 cat "${ODBC_CONFIG}"
 
 # --------------------------------------------------
@@ -200,12 +195,10 @@ fi
 
 echo ""
 echo "Layer structure:"
-
-find "${LAYER_DIR}" -maxdepth 5 -type f -o -type l
+find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \) | sort
 
 echo ""
 echo "Layer size:"
-
 du -sh "${LAYER_DIR}"
 
 echo ""
@@ -217,4 +210,3 @@ echo ""
 echo "======================================"
 echo " ODBC Layer Validation Passed"
 echo "======================================"
-```

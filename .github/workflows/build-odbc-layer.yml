@@ -46,7 +46,16 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/odbc-output"
 
       # ---------------------------------------------
-      # 3. Build ODBC layer
+      # 3. Validate shell script syntax
+      # ---------------------------------------------
+
+      - name: Validate shell script syntax
+        run: |
+          bash -n infrastructure/aws/lambda/layers/odbc/scripts/build-layer.sh
+          bash -n infrastructure/aws/lambda/layers/odbc/scripts/validate-layer.sh
+
+      # ---------------------------------------------
+      # 4. Build ODBC layer
       # ---------------------------------------------
 
       - name: Build ODBC layer
@@ -60,7 +69,7 @@ jobs:
             /workspace/scripts/build-layer.sh
 
       # ---------------------------------------------
-      # 4. Validate ODBC layer
+      # 5. Validate ODBC layer (same /output mount)
       # ---------------------------------------------
 
       - name: Validate ODBC layer
@@ -74,7 +83,22 @@ jobs:
             /workspace/scripts/validate-layer.sh
 
       # ---------------------------------------------
-      # 5. Package layer
+      # 6. Smoke test in clean Lambda /opt runtime
+      # ---------------------------------------------
+
+      - name: Smoke test layer in clean Lambda runtime
+        run: |
+          docker run --rm \
+            --platform linux/amd64 \
+            --entrypoint /bin/bash \
+            -e ODBCSYSINI=/opt \
+            -e LD_LIBRARY_PATH=/opt/lib \
+            -v "${RUNNER_TEMP}/odbc-output/layer:/opt:ro" \
+            public.ecr.aws/lambda/python:3.11 \
+            -c 'set -Eeuo pipefail; python3 -c "import ctypes, glob, os; assert os.path.isfile(\"/opt/odbcinst.ini\"), \"Missing /opt/odbcinst.ini\"; drivers = sorted(glob.glob(\"/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-*.so*\")); assert drivers, \"Missing Microsoft ODBC Driver 18 shared library in /opt\"; ctypes.CDLL(\"/opt/lib/libodbc.so.2\"); ctypes.CDLL(\"/opt/lib/libodbcinst.so.2\"); ctypes.CDLL(drivers[0]); print(\"Clean Lambda /opt dlopen succeeded:\", drivers[0])"'
+
+      # ---------------------------------------------
+      # 7. Package layer
       # ---------------------------------------------
 
       - name: Package ODBC layer
@@ -87,7 +111,7 @@ jobs:
           ls -lh ../odbc-layer.zip
 
       # ---------------------------------------------
-      # 6. Configure AWS credentials
+      # 8. Configure AWS credentials
       # ---------------------------------------------
 
       - name: Configure AWS credentials
@@ -95,9 +119,10 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          role-skip-session-tagging: true
 
       # ---------------------------------------------
-      # 7. Verify AWS identity
+      # 9. Verify AWS identity
       # ---------------------------------------------
 
       - name: Verify AWS identity
@@ -105,13 +130,12 @@ jobs:
           aws sts get-caller-identity
 
       # ---------------------------------------------
-      # 8. Publish Lambda layer
+      # 10. Publish Lambda layer
       # ---------------------------------------------
 
       - name: Publish ODBC Lambda Layer
         id: publish-layer
         run: |
-
           RESPONSE=$(aws lambda publish-layer-version \
             --layer-name "${LAYER_NAME}" \
             --description "AgriRent SQL Server ODBC Driver 18 - Python 3.11 x86_64" \
@@ -131,14 +155,13 @@ jobs:
           echo "layer_arn=${LAYER_ARN}" >> "${GITHUB_OUTPUT}"
 
       # ---------------------------------------------
-      # 9. Attach layer to Lambda
+      # 11. Attach layer to Lambda (preserving others)
       # ---------------------------------------------
 
       - name: Attach ODBC layer to Lambda
         env:
           NEW_LAYER_ARN: ${{ steps.publish-layer.outputs.layer_arn }}
         run: |
-
           echo "Fetching current Lambda layers..."
 
           CURRENT_LAYERS=$(aws lambda get-function-configuration \
@@ -149,27 +172,26 @@ jobs:
           echo "Current layers:"
           echo "${CURRENT_LAYERS}"
 
-          # Preserve existing layers while replacing the
-          # previous version of the AgriRent ODBC layer.
-
+          # Handle null (no layers currently attached), preserve unrelated layers,
+          # and replace any prior version of agrirent-odbc-layer.
           UPDATED_LAYERS=$(echo "${CURRENT_LAYERS}" | jq \
             --arg layer "${LAYER_NAME}" \
             --arg new "${NEW_LAYER_ARN}" \
-            '[.[] | select(contains(":layer:" + $layer + ":") | not)] + [$new]')
+            '(. // []) | [.[] | select(contains(":layer:" + $layer + ":") | not)] + [$new]')
 
           echo "Updated layers:"
           echo "${UPDATED_LAYERS}"
 
-          LAYER_ARGUMENTS=$(echo "${UPDATED_LAYERS}" | jq -r '.[]')
+          mapfile -t LAYER_ARGS < <(echo "${UPDATED_LAYERS}" | jq -r '.[]')
 
-          if [ -z "${LAYER_ARGUMENTS}" ]; then
-            echo "ERROR: No Lambda layers found."
+          if [ "${#LAYER_ARGS[@]}" -eq 0 ]; then
+            echo "ERROR: No Lambda layers resolved."
             exit 1
           fi
 
           aws lambda update-function-configuration \
             --function-name "${LAMBDA_FUNCTION_NAME}" \
-            --layers ${LAYER_ARGUMENTS}
+            --layers "${LAYER_ARGS[@]}"
 
           echo "Waiting for Lambda update..."
 
@@ -179,7 +201,7 @@ jobs:
           echo "ODBC layer attached successfully."
 
       # ---------------------------------------------
-      # 10. Display published layer
+      # 12. Display published layer
       # ---------------------------------------------
 
       - name: Display published layer
@@ -194,7 +216,7 @@ jobs:
             --output json
 
       # ---------------------------------------------
-      # 11. Upload artifact
+      # 13. Upload artifact
       # ---------------------------------------------
 
       - name: Upload ODBC layer artifact
