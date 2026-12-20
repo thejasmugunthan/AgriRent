@@ -1,4 +1,4 @@
-```bash
+
 #!/bin/bash
 
 set -Eeuo pipefail
@@ -251,6 +251,12 @@ if machine != 62:
 print("Microsoft ODBC Driver architecture: Linux x86_64")
 PY
 
+# --------------------------------------------------
+# 8. Build summary
+# --------------------------------------------------
+
+echo "[8/8] Build summary..."
+
 echo ""
 echo "======================================"
 echo " BUILD SUMMARY"
@@ -259,7 +265,32 @@ echo "======================================"
 echo ""
 echo "Layer structure:"
 
-find "${LAYER_DIR}" -maxdepth 5 -type f -o -type l
+find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \)
+
+echo ""
+echo "Driver:"
+echo "${DRIVER_FILENAME}"
+
+echo ""
+echo "Layer size:"
+du -sh "${LAYER_DIR}"
+
+echo ""
+echo "ODBC layer preparation completed successfully."# --------------------------------------------------
+# 8. Build summary
+# --------------------------------------------------
+
+echo "[8/8] Build summary..."
+
+echo ""
+echo "======================================"
+echo " BUILD SUMMARY"
+echo "======================================"
+
+echo ""
+echo "Layer structure:"
+
+find "${LAYER_DIR}" -maxdepth 5 \( -type f -o -type l \)
 
 echo ""
 echo "Driver:"
@@ -271,4 +302,3 @@ du -sh "${LAYER_DIR}"
 
 echo ""
 echo "ODBC layer preparation completed successfully."
-```
