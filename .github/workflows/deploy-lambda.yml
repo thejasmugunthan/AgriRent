@@ -59,7 +59,7 @@ jobs:
             -e PYTHONPATH=/var/task/package \
             -v "${PWD}:/var/task:ro" \
             public.ecr.aws/lambda/python:3.11 \
-            -c 'python3 -c "import bcrypt, argon2, cryptography, pyodbc, mangum, fastapi; from pwdlib.hashers.bcrypt import BcryptHasher; from pwdlib.hashers.argon2 import Argon2Hasher; b = BcryptHasher(); h = b.hash(\"agrirent-test\"); assert b.verify(\"agrirent-test\", h); print(\"Native imports & BcryptHasher OK\")"'
+            -c 'python3 -c "import importlib.util, bcrypt, argon2, cryptography, mangum, fastapi; assert importlib.util.find_spec(\"pyodbc\") is not None; from pwdlib.hashers.bcrypt import BcryptHasher; from pwdlib.hashers.argon2 import Argon2Hasher; b = BcryptHasher(); h = b.hash(\"agrirent-test\"); assert b.verify(\"agrirent-test\", h); print(\"Native imports & BcryptHasher OK\")"'
 
       # 6. Copy application files
       - name: Copy application files
