@@ -8,8 +8,16 @@ echo "======================================"
 
 OUTPUT_DIR="/output"
 LAYER_DIR="${OUTPUT_DIR}/layer"
+RPM_DIR="/tmp/msodbc-rpms"
+EXTRACT_DIR="/tmp/msodbc-extracted"
 
-DRIVER_ROOT="/opt/microsoft/msodbcsql18"
+DRIVER_ROOT="${EXTRACT_DIR}/opt/microsoft/msodbcsql18"
+
+# --------------------------------------------------
+# 1. Prepare output directories
+# --------------------------------------------------
+
+echo "[1/8] Preparing build directories..."
 
 mkdir -p "${OUTPUT_DIR}"
 
@@ -18,14 +26,34 @@ find "${OUTPUT_DIR}" \
     -maxdepth 1 \
     -exec rm -rf -- {} +
 
+rm -rf "${RPM_DIR}" "${EXTRACT_DIR}"
+
+mkdir -p "${RPM_DIR}"
+mkdir -p "${EXTRACT_DIR}"
+
 mkdir -p "${LAYER_DIR}/lib"
 mkdir -p "${LAYER_DIR}/microsoft"
 
-echo "[1/7] Checking Amazon Linux version..."
+# --------------------------------------------------
+# 2. Check runtime environment
+# --------------------------------------------------
+
+echo "[2/8] Checking Amazon Linux environment..."
 
 cat /etc/os-release
 
-echo "[2/7] Installing build dependencies..."
+ARCH=$(uname -m)
+
+if [ "${ARCH}" != "x86_64" ]; then
+    echo "ERROR: Expected x86_64 architecture, got ${ARCH}"
+    exit 1
+fi
+
+# --------------------------------------------------
+# 3. Install build dependencies
+# --------------------------------------------------
+
+echo "[3/8] Installing build dependencies..."
 
 yum install -y \
     curl \
@@ -34,54 +62,116 @@ yum install -y \
     file \
     binutils \
     yum-utils \
+    cpio \
     unixODBC \
     unixODBC-devel
 
-echo "[3/7] Configuring Microsoft repository..."
+# --------------------------------------------------
+# 4. Import Microsoft signing key
+# --------------------------------------------------
+
+echo "[4/8] Configuring Microsoft repository..."
+
+curl -fsSL \
+    https://packages.microsoft.com/keys/microsoft.asc \
+    -o /tmp/microsoft.asc
+
+rpm --import /tmp/microsoft.asc
 
 curl -fsSL \
     https://packages.microsoft.com/config/rhel/7/prod.repo \
     -o /etc/yum.repos.d/mssql-release.repo
 
-echo "[4/7] Checking OpenSSL packages..."
+yum clean all
 
-rpm -qa | grep -E 'openssl.*libs' || true
+yum makecache
 
-echo "[5/7] Downloading and installing Microsoft ODBC Driver 18..."
+# --------------------------------------------------
+# 5. Download and verify Microsoft ODBC Driver
+# --------------------------------------------------
 
-# Preserve Amazon Linux 2's openssl-snapsafe-libs (same ABI as Lambda runtime)
-# instead of letting yum pull conflicting openssl-libs.
-rm -f /tmp/msodbcsql18-*.rpm
-yumdownloader --destdir=/tmp msodbcsql18
-ACCEPT_EULA=Y rpm -ivh --nodeps /tmp/msodbcsql18-*.rpm
-rm -f /tmp/msodbcsql18-*.rpm
+echo "[5/8] Downloading Microsoft ODBC Driver 18..."
 
-echo "[6/7] Locating driver..."
+yumdownloader \
+    --destdir="${RPM_DIR}" \
+    msodbcsql18
 
-DRIVER_PATH=$(find "${DRIVER_ROOT}" \
-    -name "libmsodbcsql-18*.so*" \
-    -type f | head -n 1)
+RPM_FILE=$(find "${RPM_DIR}" -maxdepth 1 -type f -name "msodbcsql18-*.rpm" | head -n 1)
 
-if [ -z "${DRIVER_PATH}" ]; then
-    echo "ERROR: ODBC driver not found."
+if [ -z "${RPM_FILE}" ]; then
+    echo "ERROR: Microsoft ODBC Driver RPM not downloaded."
     exit 1
 fi
 
-echo "Driver: ${DRIVER_PATH}"
+echo "Downloaded RPM: ${RPM_FILE}"
 
-echo "[7/7] Preparing layer..."
+echo "Verifying RPM signature..."
+
+rpm --checksig "${RPM_FILE}"
+
+echo "Inspecting RPM dependencies..."
+
+rpm -qpR "${RPM_FILE}"
+
+# --------------------------------------------------
+# 6. Extract RPM without installing
+# --------------------------------------------------
+
+echo "[6/8] Extracting Microsoft ODBC Driver..."
+
+(
+    cd "${EXTRACT_DIR}"
+
+    rpm2cpio "${RPM_FILE}" | cpio -idm --quiet
+)
+
+if [ ! -d "${DRIVER_ROOT}" ]; then
+    echo "ERROR: Extracted Microsoft ODBC Driver directory not found."
+    find "${EXTRACT_DIR}" -maxdepth 5 -type d
+    exit 1
+fi
+
+DRIVER_PATH=$(find "${DRIVER_ROOT}/lib64" \
+    -type f \
+    -name "libmsodbcsql-18*.so*" \
+    | head -n 1)
+
+if [ -z "${DRIVER_PATH}" ]; then
+    echo "ERROR: Microsoft ODBC Driver shared library not found."
+    exit 1
+fi
+
+echo "Driver found: ${DRIVER_PATH}"
+
+# --------------------------------------------------
+# 7. Prepare Lambda layer
+# --------------------------------------------------
+
+echo "[7/8] Preparing Lambda layer..."
 
 cp -a "${DRIVER_ROOT}" "${LAYER_DIR}/microsoft/"
+
+# Copy unixODBC libraries
 
 for library in \
     /usr/lib64/libodbc.so* \
     /usr/lib64/libodbcinst.so* \
-    /usr/lib64/libodbccr.so*
+    /usr/lib64/libodbccr.so* \
+    /usr/lib64/libltdl.so*
 do
     if [ -e "${library}" ]; then
         cp -a "${library}" "${LAYER_DIR}/lib/"
     fi
 done
+
+# Check required unixODBC library
+
+if [ ! -f "${LAYER_DIR}/lib/libodbc.so.2" ]; then
+    echo "ERROR: libodbc.so.2 was not copied."
+    exit 1
+fi
+
+# Configure Microsoft ODBC Driver
 
 DRIVER_FILENAME=$(basename "${DRIVER_PATH}")
 
@@ -92,4 +182,23 @@ Driver=/opt/microsoft/msodbcsql18/lib64/${DRIVER_FILENAME}
 UsageCount=1
 EOF
 
-echo "ODBC layer preparation completed."
+# --------------------------------------------------
+# 8. Build summary
+# --------------------------------------------------
+
+echo "[8/8] Build summary..."
+
+echo ""
+echo "Layer structure:"
+find "${LAYER_DIR}" -maxdepth 4 -type f
+
+echo ""
+echo "Driver:"
+echo "${DRIVER_FILENAME}"
+
+echo ""
+echo "Layer size:"
+du -sh "${LAYER_DIR}"
+
+echo ""
+echo "ODBC layer preparation completed successfully."
