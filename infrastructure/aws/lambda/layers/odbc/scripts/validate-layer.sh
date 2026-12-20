@@ -8,22 +8,42 @@ echo "======================================"
 
 LAYER_DIR="/output/layer"
 
-# Check directory
+# --------------------------------------------------
+# 1. Check layer directory
+# --------------------------------------------------
+
+echo "[1/7] Checking layer directory..."
+
 if [ ! -d "${LAYER_DIR}" ]; then
     echo "ERROR: Layer directory does not exist."
     exit 1
 fi
 
-echo "[1/6] Checking unixODBC..."
+# --------------------------------------------------
+# 2. Check unixODBC
+# --------------------------------------------------
 
-if [ ! -f "${LAYER_DIR}/lib/libodbc.so.2" ]; then
+echo "[2/7] Checking unixODBC..."
+
+ODBC_LIBRARY="${LAYER_DIR}/lib/libodbc.so.2"
+
+if [ ! -f "${ODBC_LIBRARY}" ]; then
     echo "ERROR: libodbc.so.2 missing."
     exit 1
 fi
 
-echo "unixODBC found."
+if [ ! -f "${LAYER_DIR}/lib/libodbcinst.so.2" ]; then
+    echo "ERROR: libodbcinst.so.2 missing."
+    exit 1
+fi
 
-echo "[2/6] Checking Microsoft driver..."
+echo "unixODBC libraries found."
+
+# --------------------------------------------------
+# 3. Check Microsoft ODBC Driver
+# --------------------------------------------------
+
+echo "[3/7] Checking Microsoft ODBC Driver..."
 
 DRIVER_FILE=$(find \
     "${LAYER_DIR}/microsoft/msodbcsql18/lib64" \
@@ -36,39 +56,90 @@ if [ -z "${DRIVER_FILE}" ]; then
     exit 1
 fi
 
-echo "Microsoft driver found: ${DRIVER_FILE}"
+echo "Driver: ${DRIVER_FILE}"
 
-echo "[3/6] Checking driver configuration..."
+# --------------------------------------------------
+# 4. Check architecture
+# --------------------------------------------------
 
-if [ ! -f "${LAYER_DIR}/odbcinst.ini" ]; then
+echo "[4/7] Checking architecture..."
+
+file "${ODBC_LIBRARY}"
+file "${DRIVER_FILE}"
+
+if ! file "${DRIVER_FILE}" | grep -q "x86-64"; then
+    echo "ERROR: Driver is not x86-64."
+    exit 1
+fi
+
+# --------------------------------------------------
+# 5. Check ODBC configuration
+# --------------------------------------------------
+
+echo "[5/7] Checking ODBC configuration..."
+
+ODBC_CONFIG="${LAYER_DIR}/odbcinst.ini"
+
+if [ ! -f "${ODBC_CONFIG}" ]; then
     echo "ERROR: odbcinst.ini missing."
     exit 1
 fi
 
-cat "${LAYER_DIR}/odbcinst.ini"
+if ! grep -q "ODBC Driver 18 for SQL Server" "${ODBC_CONFIG}"; then
+    echo "ERROR: ODBC Driver 18 configuration missing."
+    exit 1
+fi
 
-echo "[4/6] Checking library architecture..."
+if ! grep -q "/opt/microsoft/msodbcsql18/lib64/" "${ODBC_CONFIG}"; then
+    echo "ERROR: Incorrect driver path in odbcinst.ini."
+    exit 1
+fi
 
-file "${DRIVER_FILE}"
+cat "${ODBC_CONFIG}"
 
-echo "[5/6] Checking shared-library dependencies..."
+# --------------------------------------------------
+# 6. Check shared-library dependencies
+# --------------------------------------------------
+
+echo "[6/7] Checking shared-library dependencies..."
+
+export LD_LIBRARY_PATH="${LAYER_DIR}/lib:${LAYER_DIR}/microsoft/msodbcsql18/lib64:${LD_LIBRARY_PATH:-}"
+
+echo ""
+echo "Microsoft ODBC Driver dependencies:"
 
 ldd "${DRIVER_FILE}" | tee /output/driver-dependencies.txt
 
 if grep -q "not found" /output/driver-dependencies.txt; then
-    echo "ERROR: Missing shared-library dependencies."
+    echo "ERROR: Microsoft ODBC Driver has missing dependencies."
     exit 1
 fi
 
-echo "[6/6] Checking unixODBC dependencies..."
+echo ""
+echo "unixODBC dependencies:"
 
-ldd "${LAYER_DIR}/lib/libodbc.so.2"
+ldd "${ODBC_LIBRARY}" | tee /output/unixodbc-dependencies.txt
 
-if ldd "${LAYER_DIR}/lib/libodbc.so.2" | grep -q "not found"; then
-    echo "ERROR: unixODBC dependencies missing."
+if grep -q "not found" /output/unixodbc-dependencies.txt; then
+    echo "ERROR: unixODBC has missing dependencies."
     exit 1
 fi
 
+# --------------------------------------------------
+# 7. Final checks
+# --------------------------------------------------
+
+echo "[7/7] Final validation..."
+
+echo ""
+echo "Layer structure:"
+find "${LAYER_DIR}" -maxdepth 4 -type f
+
+echo ""
+echo "Layer size:"
+du -sh "${LAYER_DIR}"
+
+echo ""
 echo "======================================"
-echo " Initial validation passed"
+echo " ODBC Layer Validation Passed"
 echo "======================================"
