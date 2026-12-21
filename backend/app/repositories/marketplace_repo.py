@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Float, and_, cast, exists, func, or_, select
@@ -109,7 +109,16 @@ class MarketplaceRepository:
                 )
                 booking_overlap = and_(
                     Booking.equipment_id == Equipment.equipment_id,
-                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                    or_(
+                        Booking.status.in_(("CONFIRMED", "ONGOING", "DISPUTED")),
+                        and_(
+                            Booking.status == "PENDING",
+                            or_(
+                                Booking.hold_expires_at.is_(None),
+                                Booking.hold_expires_at > datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0),
+                            ),
+                        ),
+                    ),
                     Booking.start_at <= end_at,
                     Booking.end_at >= start_at,
                 )
@@ -121,7 +130,16 @@ class MarketplaceRepository:
                 )
                 booking_overlap = and_(
                     Booking.equipment_id == Equipment.equipment_id,
-                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                    or_(
+                        Booking.status.in_(("CONFIRMED", "ONGOING", "DISPUTED")),
+                        and_(
+                            Booking.status == "PENDING",
+                            or_(
+                                Booking.hold_expires_at.is_(None),
+                                Booking.hold_expires_at > datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0),
+                            ),
+                        ),
+                    ),
                     Booking.start_at < end_at,
                     Booking.end_at > start_at,
                 )
@@ -303,3 +321,78 @@ class MarketplaceRepository:
                 int(count_val or 0),
             )
         return stats
+
+    @staticmethod
+    # Paginated owner equipment query aligned with IX_Equipment_OwnerId_Status_CreatedAt.
+    def list_owner_equipment_paginated(
+        db: Session,
+        owner_id: int,
+        *,
+        status: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        filters = [Equipment.owner_id == owner_id]
+        if status and status.strip():
+            filters.append(Equipment.status == status.strip().upper())
+
+        count_stmt = (
+            select(func.count(Equipment.equipment_id))
+            .select_from(Equipment)
+            .where(*filters)
+        )
+        total_items = int(db.execute(count_stmt).scalar_one())
+        if total_items == 0:
+            return [], 0
+
+        data_stmt = (
+            select(Equipment, EquipmentCategory, User, Address, District, State)
+            .join(EquipmentCategory, Equipment.category_id == EquipmentCategory.category_id)
+            .join(User, Equipment.owner_id == User.user_id)
+            .join(Address, Equipment.address_id == Address.address_id)
+            .join(District, Address.district_id == District.district_id)
+            .join(State, District.state_id == State.state_id)
+            .where(*filters)
+            .order_by(Equipment.created_at.desc(), Equipment.equipment_id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        rows = db.execute(data_stmt).all()
+        if not rows:
+            return [], total_items
+
+        eq_ids = [row[0].equipment_id for row in rows]
+        images_by_eq: dict[int, list[EquipmentImage]] = {eid: [] for eid in eq_ids}
+        img_stmt = (
+            select(EquipmentImage)
+            .where(EquipmentImage.equipment_id.in_(eq_ids))
+            .order_by(
+                EquipmentImage.equipment_id.asc(),
+                EquipmentImage.is_primary.desc(),
+                EquipmentImage.display_order.asc(),
+                EquipmentImage.equipment_image_id.asc(),
+            )
+        )
+        for img in db.scalars(img_stmt).all():
+            images_by_eq.setdefault(img.equipment_id, []).append(img)
+
+        review_stats = MarketplaceRepository._fetch_review_stats(db, eq_ids)
+        results: list[dict[str, Any]] = []
+        for eq, cat, owner, address, district, state in rows:
+            eq_images = images_by_eq.get(eq.equipment_id, [])
+            avg_rating, review_count = review_stats.get(eq.equipment_id, (None, 0))
+            results.append(
+                {
+                    "equipment": eq,
+                    "category": cat,
+                    "owner": owner,
+                    "address": address,
+                    "district": district,
+                    "state": state,
+                    "images": eq_images,
+                    "image_url": eq_images[0].image_url if eq_images else None,
+                    "average_rating": avg_rating,
+                    "review_count": review_count,
+                }
+            )
+        return results, total_items

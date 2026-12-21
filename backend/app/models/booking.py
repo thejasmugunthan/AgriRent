@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, FetchedValue, ForeignKey, Integer, text
+from sqlalchemy import BigInteger, FetchedValue, ForeignKey, Integer, SmallInteger, text
 from sqlalchemy.dialects.mssql import BIT, CHAR, DATETIME2, DECIMAL, NVARCHAR, TIMESTAMP, VARCHAR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -57,6 +57,19 @@ class Booking(Base):
         "ActualReturnAt", DATETIME2(precision=0), nullable=True
     )
     rental_days: Mapped[int] = mapped_column("RentalDays", Integer, nullable=False)
+    rental_type: Mapped[str] = mapped_column(
+        "RentalType", VARCHAR(20), nullable=False, default="DAILY", server_default=text("'DAILY'")
+    )
+    rental_hours: Mapped[int | None] = mapped_column("RentalHours", SmallInteger, nullable=True)
+    hourly_rate: Mapped[Decimal | None] = mapped_column(
+        "HourlyRate", DECIMAL(18, 2, asdecimal=True), nullable=True
+    )
+    driver_included: Mapped[bool] = mapped_column(
+        "DriverIncluded", BIT, nullable=False, default=False, server_default=text("0")
+    )
+    hold_expires_at: Mapped[datetime | None] = mapped_column(
+        "HoldExpiresAt", DATETIME2(precision=0), nullable=True
+    )
     rental_price_per_day: Mapped[Decimal] = mapped_column(
         "RentalPricePerDay", DECIMAL(18, 2, asdecimal=True), nullable=False
     )

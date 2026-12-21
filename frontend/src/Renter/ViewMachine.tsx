@@ -4,11 +4,15 @@ import {
   ArrowLeft,
   CalendarCheck,
   CheckCircle2,
+  Clock,
+  Fuel,
   MapPin,
   ShieldCheck,
   Star,
   Tractor,
+  Truck,
   User,
+  UserCheck,
 } from "lucide-react";
 import { Navbar } from "@/components/landing/Navbar";
 import { Footer } from "@/components/landing/Footer";
@@ -23,7 +27,7 @@ import { extractApiError } from "@/services/httpClient";
 import { formatCurrencyINR } from "@/lib/utils";
 import type { AvailabilityBlock, EquipmentDetail } from "@/types/marketplace";
 
-// Render the equipment detail page with gallery, specs, availability blocks, and booking CTA.
+// Render the equipment detail page with gallery, rental options, availability, pricing, specs, and reviews.
 export default function ViewMachine() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -74,6 +78,28 @@ export default function ViewMachine() {
     };
   }, [id]);
 
+  const rentalModel = equipment?.rentalModel ?? "DAILY";
+  const supportsHourly = rentalModel === "HOURLY" || rentalModel === "BOTH";
+  const supportsDaily = rentalModel === "DAILY" || rentalModel === "BOTH";
+  const hourlyPrice =
+    supportsHourly &&
+    equipment?.rentalPricePerHour !== null &&
+    equipment?.rentalPricePerHour !== undefined &&
+    equipment.rentalPricePerHour > 0
+      ? equipment.rentalPricePerHour
+      : null;
+  const dailyPrice =
+    supportsDaily &&
+    (equipment?.rentalPricePerDay ?? equipment?.rentalPrice ?? 0) > 0
+      ? (equipment?.rentalPricePerDay ?? equipment?.rentalPrice ?? 0)
+      : null;
+
+  const hasReviews =
+    equipment?.averageRating !== null &&
+    equipment?.averageRating !== undefined &&
+    typeof equipment?.reviewCount === "number" &&
+    equipment.reviewCount > 0;
+
   return (
     <div className="min-h-screen bg-agri-ivory text-agri-ink">
       <Navbar />
@@ -101,8 +127,9 @@ export default function ViewMachine() {
           />
         ) : (
           <div className="grid gap-8 lg:grid-cols-12">
-            {/* Left Column: Gallery & Details */}
+            {/* Left Column: Gallery, Overview, Rental Options, Specs & Reviews */}
             <div className="space-y-6 lg:col-span-8">
+              {/* Gallery & Overview */}
               <div className="overflow-hidden rounded-xl border border-agri-border-strong bg-white shadow-card">
                 <div className="aspect-[16/10] w-full bg-agri-ivory-muted">
                   {selectedImage ? (
@@ -145,13 +172,28 @@ export default function ViewMachine() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="neutral">{equipment.categoryName}</Badge>
                     <Badge
-                      variant={equipment.isAvailable ? "available" : "unavailable"}
+                      variant={
+                        equipment.isAvailable ? "available" : "unavailable"
+                      }
                     >
                       {equipment.isAvailable ? "Available" : equipment.status}
                     </Badge>
                     {equipment.condition ? (
                       <Badge variant="neutral">{equipment.condition}</Badge>
                     ) : null}
+                    {supportsHourly ? (
+                      <Badge variant="lime">Hourly Rental</Badge>
+                    ) : null}
+                    {supportsDaily ? (
+                      <Badge variant="forest">Daily Rental</Badge>
+                    ) : null}
+                    <Badge
+                      variant={equipment.driverIncluded ? "available" : "neutral"}
+                    >
+                      {equipment.driverIncluded
+                        ? "With Driver"
+                        : "Without Driver"}
+                    </Badge>
                   </div>
 
                   <h1 className="mt-3 font-display text-2xl font-extrabold text-agri-ink sm:text-3xl">
@@ -163,15 +205,22 @@ export default function ViewMachine() {
                       <MapPin className="h-4 w-4 text-agri-olive" />
                       {equipment.locationLabel}
                     </span>
-                    {equipment.averageRating ? (
+                    {equipment.serviceArea ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Truck className="h-4 w-4 text-agri-olive" />
+                        Service area: {equipment.serviceArea}
+                      </span>
+                    ) : null}
+                    {hasReviews ? (
                       <span className="inline-flex items-center gap-1 font-medium text-agri-ink">
                         <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                        {equipment.averageRating.toFixed(1)} (
-                        {equipment.reviewCount ?? 0} reviews)
+                        {equipment.averageRating!.toFixed(1)} (
+                        {equipment.reviewCount} reviews)
                       </span>
                     ) : null}
                   </div>
 
+                  {/* Specs Grid */}
                   <div className="mt-6 grid gap-4 border-y border-agri-border py-5 sm:grid-cols-3">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-agri-muted">
@@ -193,13 +242,11 @@ export default function ViewMachine() {
                     </div>
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-agri-muted">
-                        Rental Window
+                        Operating Hours
                       </p>
                       <p className="mt-1 text-sm font-semibold text-agri-ink">
-                        Min {equipment.minimumRentalDays ?? 1} day(s)
-                        {equipment.maximumRentalDays
-                          ? ` • Max ${equipment.maximumRentalDays} days`
-                          : ""}
+                        {equipment.operatingHoursStart || "06:00"} &ndash;{" "}
+                        {equipment.operatingHoursEnd || "20:00"}
                       </p>
                     </div>
                   </div>
@@ -215,24 +262,160 @@ export default function ViewMachine() {
                   </div>
                 </div>
               </div>
+
+              {/* Rental Options & Inclusions */}
+              <div className="rounded-xl border border-agri-border bg-white p-6 shadow-subtle">
+                <h2 className="font-display text-lg font-bold text-agri-ink">
+                  Rental Options & Inclusions
+                </h2>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  {supportsHourly ? (
+                    <div className="rounded-lg border border-agri-border bg-agri-ivory p-4">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-bold text-agri-ink">
+                          <Clock className="h-4 w-4 text-agri-forest" />
+                          Hourly Rental
+                        </span>
+                        {hourlyPrice ? (
+                          <span className="font-display text-lg font-bold text-agri-forest">
+                            {formatCurrencyINR(hourlyPrice)}/hr
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1.5 text-xs text-agri-muted">
+                        Min {equipment.minimumRentalHours ?? 1} hr(s)
+                        {equipment.maximumRentalHours
+                          ? ` • Max ${equipment.maximumRentalHours} hrs`
+                          : ""}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {supportsDaily ? (
+                    <div className="rounded-lg border border-agri-border bg-agri-ivory p-4">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-bold text-agri-ink">
+                          <CalendarCheck className="h-4 w-4 text-agri-forest" />
+                          Daily Rental
+                        </span>
+                        {dailyPrice ? (
+                          <span className="font-display text-lg font-bold text-agri-forest">
+                            {formatCurrencyINR(dailyPrice)}/day
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1.5 text-xs text-agri-muted">
+                        Min {equipment.minimumRentalDays ?? 1} day(s)
+                        {equipment.maximumRentalDays
+                          ? ` • Max ${equipment.maximumRentalDays} days`
+                          : ""}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="mt-4 grid gap-3 border-t border-agri-border pt-4 text-xs sm:grid-cols-3">
+                  <div className="flex items-center gap-2 rounded-md bg-agri-ivory px-3 py-2">
+                    <UserCheck className="h-4 w-4 text-agri-forest" />
+                    <span>
+                      Operator:{" "}
+                      <strong className="text-agri-ink">
+                        {equipment.driverIncluded
+                          ? "With Driver"
+                          : "Without Driver"}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-agri-ivory px-3 py-2">
+                    <Fuel className="h-4 w-4 text-agri-forest" />
+                    <span>
+                      Fuel:{" "}
+                      <strong className="text-agri-ink">
+                        {equipment.fuelIncluded
+                          ? "Included"
+                          : equipment.fuelCharge && equipment.fuelCharge > 0
+                            ? `${formatCurrencyINR(equipment.fuelCharge)} extra`
+                            : "Renter pays"}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-agri-ivory px-3 py-2">
+                    <Truck className="h-4 w-4 text-agri-forest" />
+                    <span>
+                      Transport:{" "}
+                      <strong className="text-agri-ink">
+                        {equipment.transportationIncluded
+                          ? "Included"
+                          : equipment.transportationCharge &&
+                              equipment.transportationCharge > 0
+                            ? `${formatCurrencyINR(equipment.transportationCharge)} extra`
+                            : "Pickup / On-site"}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Reviews Section */}
+              <div className="rounded-xl border border-agri-border bg-white p-6 shadow-subtle">
+                <h2 className="font-display text-lg font-bold text-agri-ink">
+                  Farmer Reviews
+                </h2>
+                {hasReviews ? (
+                  <div className="mt-3 flex items-center gap-3">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-3 py-1.5 text-sm font-bold text-amber-800">
+                      <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                      {equipment.averageRating!.toFixed(1)} out of 5
+                    </span>
+                    <span className="text-sm text-agri-muted">
+                      Based on {equipment.reviewCount} verified booking
+                      {equipment.reviewCount === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-agri-muted">
+                    No verified farmer reviews yet. Ratings appear only after
+                    completed bookings.
+                  </p>
+                )}
+              </div>
             </div>
 
-            {/* Right Column: Pricing, Owner & Availability */}
+            {/* Right Column: Pricing Breakdown, Owner Info & Availability */}
             <div className="space-y-6 lg:col-span-4">
               <div className="rounded-xl border border-agri-border-strong bg-white p-6 shadow-card">
                 <p className="text-xs font-semibold uppercase tracking-wider text-agri-secondary">
-                  Owner-Listed Rate
+                  Owner-Listed Rates
                 </p>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="font-display text-3xl font-extrabold text-agri-forest">
-                    {formatCurrencyINR(equipment.rentalPrice)}
-                  </span>
-                  <span className="text-sm text-agri-muted">/ day</span>
+
+                <div className="mt-3 space-y-2">
+                  {hourlyPrice ? (
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-sm text-agri-muted">Hourly</span>
+                      <span className="font-display text-2xl font-extrabold text-agri-forest">
+                        {formatCurrencyINR(hourlyPrice)}
+                        <span className="ml-1 text-xs font-normal text-agri-muted">
+                          / hr
+                        </span>
+                      </span>
+                    </div>
+                  ) : null}
+                  {dailyPrice ? (
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-sm text-agri-muted">Daily</span>
+                      <span className="font-display text-2xl font-extrabold text-agri-forest">
+                        {formatCurrencyINR(dailyPrice)}
+                        <span className="ml-1 text-xs font-normal text-agri-muted">
+                          / day
+                        </span>
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 {equipment.securityDeposit !== undefined &&
                 equipment.securityDeposit > 0 ? (
-                  <p className="mt-2 text-xs text-agri-muted">
+                  <p className="mt-3 border-t border-agri-border pt-3 text-xs text-agri-muted">
                     Refundable security deposit:{" "}
                     <span className="font-semibold text-agri-ink">
                       {formatCurrencyINR(equipment.securityDeposit)}
@@ -249,7 +432,7 @@ export default function ViewMachine() {
                   >
                     <CalendarCheck className="h-4 w-4" />
                     {equipment.isAvailable
-                      ? "Check Dates & Book"
+                      ? "Check Availability & Book"
                       : "Currently Unavailable"}
                   </Button>
                 </div>
@@ -269,7 +452,7 @@ export default function ViewMachine() {
                       <p className="inline-flex items-center gap-1 text-xs text-agri-secondary">
                         {equipment.ownerVerified ? (
                           <>
-                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
                             Verified Owner
                           </>
                         ) : (
@@ -290,8 +473,8 @@ export default function ViewMachine() {
                 </h3>
                 {blocks.length === 0 ? (
                   <p className="mt-2 text-xs text-agri-muted">
-                    No blocked dates on record. All upcoming dates are open for
-                    booking.
+                    No blocked dates on record. Upcoming dates and time slots
+                    are open for booking.
                   </p>
                 ) : (
                   <ul className="mt-3 space-y-2">

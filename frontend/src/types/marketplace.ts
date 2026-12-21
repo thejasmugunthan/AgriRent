@@ -1,3 +1,15 @@
+export type RentalModel = "HOURLY" | "DAILY" | "BOTH";
+export type RentalType = "hourly" | "daily";
+
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
+
 export interface EquipmentCategory {
   categoryId: number | string;
   categoryName: string;
@@ -34,9 +46,25 @@ export interface EquipmentListing {
   ownerVerified?: boolean;
   rentalPrice: number;
   pricingUnit: "per day" | "per hour";
+  rentalModel?: RentalModel;
+  rentalPricePerDay?: number;
+  rentalPricePerHour?: number | null;
   securityDeposit?: number;
   minimumRentalDays?: number;
   maximumRentalDays?: number | null;
+  minimumRentalHours?: number;
+  maximumRentalHours?: number | null;
+  driverIncluded?: boolean;
+  fuelIncluded?: boolean;
+  transportationIncluded?: boolean;
+  additionalHourlyCharge?: number;
+  transportationCharge?: number;
+  fuelCharge?: number;
+  serviceArea?: string | null;
+  operatingHoursStart?: string | null;
+  operatingHoursEnd?: string | null;
+  availableWeekdays?: string | null;
+  bookingNoticeHours?: number;
   status: string;
   isAvailable: boolean;
   imageUrl?: string | null;
@@ -144,6 +172,48 @@ export interface AvailabilityBlock {
   reason?: string | null;
 }
 
+export interface TimeSlot {
+  startAt: string;
+  endAt: string;
+  startTime: string;
+  endTime: string;
+  available: boolean;
+  reason?: string | null;
+}
+
+export interface BookingConflictSummary {
+  startAt: string;
+  endAt: string;
+  status: string;
+}
+
+export interface AvailabilitySlotsResponse {
+  equipmentId: number;
+  date?: string;
+  rentalType?: RentalType;
+  operatingHours?: {
+    start: string;
+    end: string;
+  };
+  availableSlots: TimeSlot[];
+  unavailableSlots: TimeSlot[];
+  maintenanceBlocks: AvailabilityBlock[];
+  bookingConflicts: BookingConflictSummary[];
+  minimumDuration?: number;
+  maximumDuration?: number | null;
+}
+
+export interface BookingCreateRequest {
+  equipmentId: number;
+  startAt: string;
+  endAt: string;
+  rentalType?: RentalType;
+  rentalHours?: number;
+  deliveryAddressId?: number;
+  renterNotes?: string;
+  includeTax?: boolean;
+}
+
 export interface BookingRecord {
   bookingId: number;
   bookingNumber: string;
@@ -159,13 +229,20 @@ export interface BookingRecord {
   ownerPhone?: string | null;
   startAt: string;
   endAt: string;
+  rentalType?: RentalType | string;
   rentalDays: number;
+  rentalHours?: number | null;
   rentalPricePerDay: number;
+  rentalPricePerHour?: number | null;
+  driverIncluded?: boolean;
+  fuelIncluded?: boolean;
+  transportationIncluded?: boolean;
   securityDeposit: number;
   subTotal: number;
   totalAmount: number;
   currencyCode: string;
   status: string;
+  holdExpiresAt?: string | null;
   renterNotes?: string | null;
   cancellationReason?: string | null;
   createdAt?: string;
@@ -274,9 +351,16 @@ export interface PricingLineItem {
 
 export interface PricingBreakdown {
   currencyCode: string;
+  rentalType?: RentalType;
   rentalDays: number;
+  rentalHours?: number | null;
   rentalPricePerDay: number;
+  rentalPricePerHour?: number | null;
   baseRentalAmount: number;
+  driverIncluded?: boolean;
+  transportationCharge?: number;
+  fuelCharge?: number;
+  additionalCharges?: number;
   securityDeposit: number;
   bookingChargesTotal: number;
   serviceFeeAmount: number;
@@ -286,6 +370,7 @@ export interface PricingBreakdown {
   taxAmount: number;
   netRentalCost: number;
   totalPayable: number;
+  estimatedTotal?: number;
   lineItems: PricingLineItem[];
   priceSource: "DATABASE_LISTING" | "OWNER_LISTED_INPUT";
   notes: string[];

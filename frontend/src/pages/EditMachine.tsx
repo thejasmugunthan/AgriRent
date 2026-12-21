@@ -19,13 +19,18 @@ import {
 } from "@/services/marketplaceApi";
 import {
   addEquipmentImage,
+  buildRentalPayload,
   createAvailabilityBlock,
   deleteAvailabilityBlock,
+  type RentalConfigurationFormState,
   updateOwnerEquipment,
+  validateRentalConfiguration,
+  WEEKDAY_OPTIONS,
 } from "@/services/ownerApi";
 import type {
   AvailabilityBlock,
   EquipmentCategory,
+  RentalModel,
   UserAddress,
 } from "@/types/marketplace";
 
@@ -45,10 +50,27 @@ export default function EditMachine() {
   const [model, setModel] = useState("");
   const [manufacturingYear, setManufacturingYear] = useState("");
   const [condition, setCondition] = useState("GOOD");
+  const [rentalModel, setRentalModel] = useState<RentalModel>("DAILY");
+  const [hourlyPrice, setHourlyPrice] = useState("");
   const [rentalPricePerDay, setRentalPricePerDay] = useState("");
   const [securityDeposit, setSecurityDeposit] = useState("0");
   const [minimumRentalDays, setMinimumRentalDays] = useState("1");
   const [maximumRentalDays, setMaximumRentalDays] = useState("");
+  const [minimumRentalHours, setMinimumRentalHours] = useState("1");
+  const [maximumRentalHours, setMaximumRentalHours] = useState("");
+  const [driverIncluded, setDriverIncluded] = useState(false);
+  const [fuelIncluded, setFuelIncluded] = useState(false);
+  const [transportationIncluded, setTransportationIncluded] = useState(false);
+  const [additionalHourlyCharge, setAdditionalHourlyCharge] = useState("0");
+  const [transportationCharge, setTransportationCharge] = useState("0");
+  const [fuelCharge, setFuelCharge] = useState("0");
+  const [serviceArea, setServiceArea] = useState("");
+  const [operatingHoursStart, setOperatingHoursStart] = useState("06:00");
+  const [operatingHoursEnd, setOperatingHoursEnd] = useState("19:00");
+  const [availableWeekdays, setAvailableWeekdays] = useState<string[]>([
+    ...WEEKDAY_OPTIONS,
+  ]);
+  const [bookingNoticeHours, setBookingNoticeHours] = useState("0");
   const [status, setStatus] = useState<"PUBLISHED" | "DRAFT" | "UNAVAILABLE">(
     "PUBLISHED"
   );
@@ -92,12 +114,40 @@ export default function EditMachine() {
         detail.manufacturingYear ? String(detail.manufacturingYear) : ""
       );
       setCondition(detail.condition ?? "GOOD");
-      setRentalPricePerDay(String(detail.rentalPrice));
+      setRentalModel(detail.rentalModel ?? "DAILY");
+      setHourlyPrice(
+        detail.rentalPricePerHour != null ? String(detail.rentalPricePerHour) : ""
+      );
+      setRentalPricePerDay(
+        String(detail.rentalPricePerDay ?? detail.rentalPrice ?? "")
+      );
       setSecurityDeposit(String(detail.securityDeposit ?? 0));
       setMinimumRentalDays(String(detail.minimumRentalDays ?? 1));
       setMaximumRentalDays(
         detail.maximumRentalDays ? String(detail.maximumRentalDays) : ""
       );
+      setMinimumRentalHours(String(detail.minimumRentalHours ?? 1));
+      setMaximumRentalHours(
+        detail.maximumRentalHours ? String(detail.maximumRentalHours) : ""
+      );
+      setDriverIncluded(Boolean(detail.driverIncluded));
+      setFuelIncluded(Boolean(detail.fuelIncluded));
+      setTransportationIncluded(Boolean(detail.transportationIncluded));
+      setAdditionalHourlyCharge(String(detail.additionalHourlyCharge ?? 0));
+      setTransportationCharge(String(detail.transportationCharge ?? 0));
+      setFuelCharge(String(detail.fuelCharge ?? 0));
+      setServiceArea(detail.serviceArea ?? "");
+      setOperatingHoursStart(detail.operatingHoursStart ?? "06:00");
+      setOperatingHoursEnd(detail.operatingHoursEnd ?? "19:00");
+      setAvailableWeekdays(
+        detail.availableWeekdays
+          ? detail.availableWeekdays
+              .split(",")
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean)
+          : [...WEEKDAY_OPTIONS]
+      );
+      setBookingNoticeHours(String(detail.bookingNoticeHours ?? 0));
       const upperStatus = detail.status.toUpperCase();
       setStatus(
         upperStatus === "DRAFT" || upperStatus === "UNAVAILABLE"
@@ -118,15 +168,50 @@ export default function EditMachine() {
     loadData();
   }, [loadData]);
 
+  const rentalConfigState: RentalConfigurationFormState = {
+    rentalModel,
+    hourlyPrice,
+    dailyPrice: rentalPricePerDay,
+    minimumRentalDays,
+    maximumRentalDays,
+    minimumRentalHours,
+    maximumRentalHours,
+    driverIncluded,
+    fuelIncluded,
+    transportationIncluded,
+    additionalHourlyCharge,
+    transportationCharge,
+    fuelCharge,
+    securityDeposit,
+    serviceArea,
+    operatingHoursStart,
+    operatingHoursEnd,
+    availableWeekdays,
+    bookingNoticeHours,
+  };
+
+  const toggleWeekday = (day: string) => {
+    setAvailableWeekdays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  };
+
   // Persist updated equipment details and upload any new primary image.
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id) return;
-    setSaving(true);
     setError(null);
     setNotice(null);
 
+    const validationError = validateRentalConfiguration(rentalConfigState);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setSaving(true);
     try {
+      const rentalPayload = buildRentalPayload(rentalConfigState);
       await updateOwnerEquipment(id, {
         categoryId: categoryId ? Number(categoryId) : undefined,
         addressId: addressId ? Number(addressId) : undefined,
@@ -138,12 +223,7 @@ export default function EditMachine() {
           ? Number(manufacturingYear)
           : undefined,
         condition,
-        rentalPricePerDay: Number(rentalPricePerDay),
-        securityDeposit: Number(securityDeposit || 0),
-        minimumRentalDays: Number(minimumRentalDays || 1),
-        maximumRentalDays: maximumRentalDays
-          ? Number(maximumRentalDays)
-          : null,
+        ...rentalPayload,
         status,
         rowVersion,
       });
@@ -307,41 +387,364 @@ export default function EditMachine() {
                   </select>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="edit-rate"
-                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
-                  >
-                    Daily Rental Price (INR)
-                  </label>
-                  <input
-                    id="edit-rate"
-                    type="number"
-                    min={1}
-                    step="0.01"
-                    required
-                    value={rentalPricePerDay}
-                    onChange={(e) => setRentalPricePerDay(e.target.value)}
-                    className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
-                  />
-                </div>
+                <div className="sm:col-span-2 space-y-5 border-t border-agri-border pt-5">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-agri-ink">
+                      Rental Configuration
+                    </h2>
+                    <p className="mt-0.5 text-xs text-agri-muted">
+                      Configure hourly and/or daily rates, inclusions, and
+                      operating window.
+                    </p>
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="edit-deposit"
-                    className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
-                  >
-                    Security Deposit (INR)
-                  </label>
-                  <input
-                    id="edit-deposit"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={securityDeposit}
-                    onChange={(e) => setSecurityDeposit(e.target.value)}
-                    className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
-                  />
+                  <div>
+                    <label
+                      htmlFor="edit-rental-model"
+                      className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                    >
+                      Rental Model
+                    </label>
+                    <select
+                      id="edit-rental-model"
+                      value={rentalModel}
+                      onChange={(e) =>
+                        setRentalModel(e.target.value as RentalModel)
+                      }
+                      className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                    >
+                      <option value="HOURLY">Hourly Rental (With Driver)</option>
+                      <option value="DAILY">Daily Rental (Without Driver)</option>
+                      <option value="BOTH">Both Hourly &amp; Daily</option>
+                    </select>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {rentalModel === "HOURLY" || rentalModel === "BOTH" ? (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="edit-hourly-rate"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Hourly Price (INR)
+                          </label>
+                          <input
+                            id="edit-hourly-rate"
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            required
+                            value={hourlyPrice}
+                            onChange={(e) => setHourlyPrice(e.target.value)}
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-add-hourly"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Additional Hourly Charge (INR)
+                          </label>
+                          <input
+                            id="edit-add-hourly"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={additionalHourlyCharge}
+                            onChange={(e) =>
+                              setAdditionalHourlyCharge(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-min-hours"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Minimum Rental Hours
+                          </label>
+                          <input
+                            id="edit-min-hours"
+                            type="number"
+                            min={1}
+                            value={minimumRentalHours}
+                            onChange={(e) =>
+                              setMinimumRentalHours(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-max-hours"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Maximum Rental Hours (Optional)
+                          </label>
+                          <input
+                            id="edit-max-hours"
+                            type="number"
+                            min={1}
+                            value={maximumRentalHours}
+                            onChange={(e) =>
+                              setMaximumRentalHours(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-op-start"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Operating Hours Start
+                          </label>
+                          <input
+                            id="edit-op-start"
+                            type="time"
+                            value={operatingHoursStart}
+                            onChange={(e) =>
+                              setOperatingHoursStart(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-op-end"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Operating Hours End
+                          </label>
+                          <input
+                            id="edit-op-end"
+                            type="time"
+                            value={operatingHoursEnd}
+                            onChange={(e) =>
+                              setOperatingHoursEnd(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                      </>
+                    ) : null}
+
+                    {rentalModel === "DAILY" || rentalModel === "BOTH" ? (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="edit-rate"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Daily Rental Price (INR)
+                          </label>
+                          <input
+                            id="edit-rate"
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            required
+                            value={rentalPricePerDay}
+                            onChange={(e) =>
+                              setRentalPricePerDay(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-min-days"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Minimum Rental Days
+                          </label>
+                          <input
+                            id="edit-min-days"
+                            type="number"
+                            min={1}
+                            value={minimumRentalDays}
+                            onChange={(e) =>
+                              setMinimumRentalDays(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-max-days"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Maximum Rental Days (Optional)
+                          </label>
+                          <input
+                            id="edit-max-days"
+                            type="number"
+                            min={1}
+                            value={maximumRentalDays}
+                            onChange={(e) =>
+                              setMaximumRentalDays(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                      </>
+                    ) : null}
+
+                    <div>
+                      <label
+                        htmlFor="edit-deposit"
+                        className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                      >
+                        Security Deposit (INR)
+                      </label>
+                      <input
+                        id="edit-deposit"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={securityDeposit}
+                        onChange={(e) => setSecurityDeposit(e.target.value)}
+                        className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="edit-notice-hours"
+                        className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                      >
+                        Booking Notice Hours
+                      </label>
+                      <input
+                        id="edit-notice-hours"
+                        type="number"
+                        min={0}
+                        value={bookingNoticeHours}
+                        onChange={(e) => setBookingNoticeHours(e.target.value)}
+                        className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="edit-service-area"
+                        className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                      >
+                        Service Area
+                      </label>
+                      <input
+                        id="edit-service-area"
+                        value={serviceArea}
+                        onChange={(e) => setServiceArea(e.target.value)}
+                        className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 rounded-lg border border-agri-border bg-agri-ivory/60 p-4 sm:grid-cols-3">
+                    <label className="flex items-center gap-2 text-sm font-medium text-agri-ink">
+                      <input
+                        type="checkbox"
+                        checked={driverIncluded}
+                        onChange={(e) => setDriverIncluded(e.target.checked)}
+                        className="h-4 w-4 rounded border-agri-border text-agri-forest"
+                      />
+                      Driver Included
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-medium text-agri-ink">
+                      <input
+                        type="checkbox"
+                        checked={fuelIncluded}
+                        onChange={(e) => setFuelIncluded(e.target.checked)}
+                        className="h-4 w-4 rounded border-agri-border text-agri-forest"
+                      />
+                      Fuel Included
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-medium text-agri-ink">
+                      <input
+                        type="checkbox"
+                        checked={transportationIncluded}
+                        onChange={(e) =>
+                          setTransportationIncluded(e.target.checked)
+                        }
+                        className="h-4 w-4 rounded border-agri-border text-agri-forest"
+                      />
+                      Transportation Included
+                    </label>
+                  </div>
+
+                  {!fuelIncluded || !transportationIncluded ? (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {!fuelIncluded ? (
+                        <div>
+                          <label
+                            htmlFor="edit-fuel-charge"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Fuel Charge (INR)
+                          </label>
+                          <input
+                            id="edit-fuel-charge"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={fuelCharge}
+                            onChange={(e) => setFuelCharge(e.target.value)}
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                      ) : null}
+                      {!transportationIncluded ? (
+                        <div>
+                          <label
+                            htmlFor="edit-transport-charge"
+                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                          >
+                            Transportation Charge (INR)
+                          </label>
+                          <input
+                            id="edit-transport-charge"
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={transportationCharge}
+                            onChange={(e) =>
+                              setTransportationCharge(e.target.value)
+                            }
+                            className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div>
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-agri-secondary">
+                      Available Weekdays
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {WEEKDAY_OPTIONS.map((day) => {
+                        const selected = availableWeekdays.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            onClick={() => toggleWeekday(day)}
+                            className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              selected
+                                ? "border-agri-forest bg-agri-forest text-white"
+                                : "border-agri-border bg-agri-ivory text-agri-muted hover:text-agri-ink"
+                            }`}
+                          >
+                            {day}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
 
                 <div>

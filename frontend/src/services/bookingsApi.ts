@@ -1,9 +1,11 @@
+import axios from "axios";
 import type {
+  BookingCreateRequest,
   BookingRecord,
   FarmerAnalyticsData,
   OwnerAnalyticsData,
 } from "@/types/marketplace";
-import { httpClient, unwrapEnvelope } from "@/services/httpClient";
+import { extractApiError, httpClient, unwrapEnvelope } from "@/services/httpClient";
 
 type RawRecord = Record<string, unknown>;
 
@@ -63,15 +65,52 @@ function normalizeBooking(raw: RawRecord): BookingRecord {
       | null,
     startAt: String(raw.startAt ?? raw.StartAt ?? ""),
     endAt: String(raw.endAt ?? raw.EndAt ?? ""),
+    rentalType: (raw.rentalType ?? raw.RentalType ?? raw.rental_type ?? "daily") as
+      | "hourly"
+      | "daily",
     rentalDays: Number(raw.rentalDays ?? raw.RentalDays ?? 1),
+    rentalHours:
+      raw.rentalHours !== undefined && raw.rentalHours !== null
+        ? Number(raw.rentalHours)
+        : raw.RentalHours !== undefined && raw.RentalHours !== null
+          ? Number(raw.RentalHours)
+          : null,
     rentalPricePerDay: Number(
       raw.rentalPricePerDay ?? raw.RentalPricePerDay ?? 0
     ),
+    rentalPricePerHour:
+      raw.rentalPricePerHour !== undefined && raw.rentalPricePerHour !== null
+        ? Number(raw.rentalPricePerHour)
+        : raw.RentalPricePerHour !== undefined && raw.RentalPricePerHour !== null
+          ? Number(raw.RentalPricePerHour)
+          : null,
+    driverIncluded:
+      raw.driverIncluded !== undefined
+        ? Boolean(raw.driverIncluded)
+        : raw.DriverIncluded !== undefined
+          ? Boolean(raw.DriverIncluded)
+          : undefined,
+    fuelIncluded:
+      raw.fuelIncluded !== undefined
+        ? Boolean(raw.fuelIncluded)
+        : raw.FuelIncluded !== undefined
+          ? Boolean(raw.FuelIncluded)
+          : undefined,
+    transportationIncluded:
+      raw.transportationIncluded !== undefined
+        ? Boolean(raw.transportationIncluded)
+        : raw.TransportationIncluded !== undefined
+          ? Boolean(raw.TransportationIncluded)
+          : undefined,
     securityDeposit: Number(raw.securityDeposit ?? raw.SecurityDeposit ?? 0),
     subTotal: Number(raw.subTotal ?? raw.SubTotal ?? 0),
     totalAmount: Number(raw.totalAmount ?? raw.TotalAmount ?? 0),
     currencyCode: String(raw.currencyCode ?? raw.CurrencyCode ?? "INR"),
     status: String(raw.status ?? raw.Status ?? "PENDING").toUpperCase(),
+    holdExpiresAt: (raw.holdExpiresAt ??
+      raw.HoldExpiresAt ??
+      raw.hold_expires_at ??
+      null) as string | null,
     renterNotes: (raw.renterNotes ?? raw.RenterNotes ?? null) as
       | string
       | null,
@@ -84,18 +123,37 @@ function normalizeBooking(raw: RawRecord): BookingRecord {
   };
 }
 
+export class BookingConflictError extends Error {
+  readonly code = "BOOKING_CONFLICT";
+  readonly status = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "BookingConflictError";
+  }
+}
+
 // Create a new equipment booking via POST /api/v1/bookings.
-export async function createBooking(payload: {
-  equipmentId: number;
-  startAt: string;
-  endAt: string;
-  pickupAddressId?: number;
-  deliveryAddressId?: number;
-  renterNotes?: string;
-}): Promise<BookingRecord> {
-  const res = await httpClient.post("/bookings", payload);
-  const data = unwrapEnvelope<RawRecord>(res.data);
-  return normalizeBooking(data);
+export async function createBooking(
+  payload: BookingCreateRequest & { pickupAddressId?: number }
+): Promise<BookingRecord> {
+  try {
+    const res = await httpClient.post("/bookings", {
+      ...payload,
+      rentalType: payload.rentalType ?? "daily",
+    });
+    const data = unwrapEnvelope<RawRecord>(res.data);
+    return normalizeBooking(data);
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.status === 409) {
+      const conflictMsg = extractApiError(
+        err,
+        "This time slot or date range was just reserved. Please pick another available slot."
+      );
+      throw new BookingConflictError(conflictMsg);
+    }
+    throw err;
+  }
 }
 
 // Fetch bookings scoped to either the signed-in farmer or equipment owner.

@@ -1,5 +1,13 @@
 import React from "react";
-import { Heart, MapPin, ShieldCheck, Star, Tractor } from "lucide-react";
+import {
+  Clock,
+  Heart,
+  MapPin,
+  ShieldCheck,
+  Star,
+  Tractor,
+  UserCheck,
+} from "lucide-react";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 import { cn, formatCurrencyINR } from "@/lib/utils";
@@ -13,7 +21,7 @@ interface EquipmentCardProps {
   className?: string;
 }
 
-// Render an equipment listing card with image, pricing, rating, and save toggle.
+// Render an equipment listing card with rental model badges, driver status, pricing, and rating.
 export const EquipmentCard: React.FC<EquipmentCardProps> = ({
   equipment,
   isSaved = false,
@@ -25,10 +33,39 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
     .filter(Boolean)
     .join(" ");
 
+  const rentalModel = equipment.rentalModel ?? (equipment.pricingUnit === "per hour" ? "HOURLY" : "DAILY");
+  const supportsHourly = rentalModel === "HOURLY" || rentalModel === "BOTH";
+  const supportsDaily = rentalModel === "DAILY" || rentalModel === "BOTH";
+
+  const hourlyPrice =
+    supportsHourly &&
+    equipment.rentalPricePerHour !== null &&
+    equipment.rentalPricePerHour !== undefined &&
+    equipment.rentalPricePerHour > 0
+      ? equipment.rentalPricePerHour
+      : supportsHourly && equipment.pricingUnit === "per hour" && equipment.rentalPrice > 0
+        ? equipment.rentalPrice
+        : null;
+
+  const dailyPriceCandidate =
+    equipment.rentalPricePerDay !== undefined && equipment.rentalPricePerDay > 0
+      ? equipment.rentalPricePerDay
+      : equipment.pricingUnit === "per day" && equipment.rentalPrice > 0
+        ? equipment.rentalPrice
+        : 0;
+  const dailyPrice =
+    supportsDaily && dailyPriceCandidate > 0 ? dailyPriceCandidate : null;
+
+  const hasRating =
+    equipment.averageRating !== null &&
+    equipment.averageRating !== undefined &&
+    typeof equipment.reviewCount === "number" &&
+    equipment.reviewCount > 0;
+
   return (
     <article
       className={cn(
-        "group flex flex-col overflow-hidden rounded-lg border border-agri-border bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-agri-border-strong hover:shadow-card",
+        "group flex flex-col overflow-hidden rounded-xl border border-agri-border bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-agri-border-strong hover:shadow-card",
         className
       )}
     >
@@ -48,10 +85,15 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
           </div>
         )}
 
-        <div className="absolute left-3 top-3">
+        <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
           <Badge variant={equipment.isAvailable ? "available" : "unavailable"}>
             {equipment.isAvailable ? "Available" : "Unavailable"}
           </Badge>
+          {equipment.condition ? (
+            <Badge variant="neutral" className="bg-white/95 backdrop-blur-sm">
+              {equipment.condition}
+            </Badge>
+          ) : null}
         </div>
 
         {onToggleSave ? (
@@ -87,13 +129,10 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
             <span className="truncate uppercase tracking-wider">
               {equipment.categoryName}
             </span>
-            {equipment.averageRating !== null &&
-            equipment.averageRating !== undefined &&
-            equipment.reviewCount &&
-            equipment.reviewCount > 0 ? (
-              <span className="inline-flex shrink-0 items-center gap-1 text-agri-ink">
+            {hasRating ? (
+              <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-agri-ink">
                 <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-                {equipment.averageRating.toFixed(1)} ({equipment.reviewCount})
+                {equipment.averageRating!.toFixed(1)} ({equipment.reviewCount})
               </span>
             ) : null}
           </div>
@@ -108,13 +147,41 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
             </p>
           ) : null}
 
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {supportsHourly ? (
+              <Badge variant="lime" className="text-[11px]">
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                Hourly Rental
+              </Badge>
+            ) : null}
+            {supportsDaily ? (
+              <Badge variant="forest" className="text-[11px]">
+                Daily Rental
+              </Badge>
+            ) : null}
+            <Badge
+              variant={equipment.driverIncluded ? "available" : "neutral"}
+              className="text-[11px]"
+            >
+              <UserCheck className="h-3 w-3" aria-hidden="true" />
+              {equipment.driverIncluded ? "With Driver" : "Without Driver"}
+            </Badge>
+          </div>
+
           <div className="mt-3 space-y-1.5 text-sm text-agri-muted">
             <p className="flex items-center gap-1.5">
               <MapPin className="h-3.5 w-3.5 shrink-0 text-agri-olive" />
               <span className="truncate">{equipment.locationLabel}</span>
             </p>
             <p className="flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-agri-olive" />
+              <ShieldCheck
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  equipment.ownerVerified
+                    ? "text-emerald-700"
+                    : "text-agri-olive"
+                )}
+              />
               <span className="truncate">
                 Owner: {equipment.ownerName}
                 {equipment.ownerVerified ? " (Verified)" : ""}
@@ -124,15 +191,38 @@ export const EquipmentCard: React.FC<EquipmentCardProps> = ({
         </div>
 
         <div className="mt-5 flex items-end justify-between gap-3 border-t border-agri-border pt-4">
-          <div>
-            <p className="font-display text-xl font-bold text-agri-forest">
-              {equipment.rentalPrice > 0
-                ? formatCurrencyINR(equipment.rentalPrice)
-                : "Price on request"}
-            </p>
-            {equipment.rentalPrice > 0 ? (
-              <p className="text-xs text-agri-muted">{equipment.pricingUnit}</p>
-            ) : null}
+          <div className="space-y-0.5">
+            {hourlyPrice !== null && dailyPrice !== null ? (
+              <>
+                <p className="font-display text-lg font-bold text-agri-forest">
+                  {formatCurrencyINR(hourlyPrice)}
+                  <span className="ml-1 text-xs font-normal text-agri-muted">
+                    / hr
+                  </span>
+                </p>
+                <p className="text-xs font-medium text-agri-muted">
+                  {formatCurrencyINR(dailyPrice)} / day
+                </p>
+              </>
+            ) : hourlyPrice !== null ? (
+              <>
+                <p className="font-display text-xl font-bold text-agri-forest">
+                  {formatCurrencyINR(hourlyPrice)}
+                </p>
+                <p className="text-xs text-agri-muted">per hour</p>
+              </>
+            ) : dailyPrice !== null ? (
+              <>
+                <p className="font-display text-xl font-bold text-agri-forest">
+                  {formatCurrencyINR(dailyPrice)}
+                </p>
+                <p className="text-xs text-agri-muted">per day</p>
+              </>
+            ) : (
+              <p className="font-display text-base font-bold text-agri-forest">
+                Price on request
+              </p>
+            )}
           </div>
 
           <Button

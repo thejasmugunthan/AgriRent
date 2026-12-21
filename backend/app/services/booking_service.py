@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import base64
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import math
 from typing import Any
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.exceptions import AppException
+from app.engines.pricing import calculate_rental_cost, derive_rental_days, derive_rental_hours
 from app.models.auth import User
 from app.models.booking import Booking, BookingCharge, BookingStatusHistory
 from app.models.core import Address, District, State
@@ -30,10 +31,11 @@ from app.schemas.bookings import (
     TopCategoryItem,
     TopEquipmentItem,
 )
-from app.schemas.marketplace import PaginationMeta
+from app.schemas.marketplace import EquipmentSlotAvailabilityData, PaginationMeta
 
 BLOCKING_BOOKING_STATUSES = ("PENDING", "CONFIRMED", "ONGOING", "DISPUTED")
 ACTIVE_BOOKING_STATUSES = ("PENDING", "CONFIRMED", "ONGOING")
+HOLD_EXPIRY_MINUTES = 15
 VALID_BOOKING_STATUSES = (
     "PENDING",
     "CONFIRMED",
@@ -144,8 +146,15 @@ def _to_booking_summary(
         StartAt=booking.start_at.isoformat(),
         EndAt=booking.end_at.isoformat(),
         ActualReturnAt=booking.actual_return_at.isoformat() if booking.actual_return_at else None,
+        RentalType=booking.rental_type or "DAILY",
         RentalDays=int(booking.rental_days),
+        RentalHours=int(booking.rental_hours) if booking.rental_hours is not None else None,
         RentalPricePerDay=float(booking.rental_price_per_day),
+        HourlyRate=float(booking.hourly_rate) if booking.hourly_rate is not None else None,
+        DriverIncluded=bool(booking.driver_included),
+        FuelIncluded=bool(equipment.fuel_included),
+        TransportationIncluded=bool(equipment.transportation_included),
+        HoldExpiresAt=booking.hold_expires_at.isoformat() if booking.hold_expires_at else None,
         SecurityDeposit=float(booking.security_deposit),
         SubTotal=float(booking.sub_total),
         TotalAmount=float(booking.total_amount),
@@ -238,6 +247,26 @@ def _load_booking_detail(db: Session, booking_id: int) -> tuple[BookingDetail, B
     return detail, booking, equipment
 
 
+# Parse HH:MM string into a datetime.time object.
+def _parse_hhmm(value: str) -> time:
+    parts = value.strip().split(":")
+    return time(int(parts[0]), int(parts[1]))
+
+
+# Build SQLAlchemy filter for bookings that actively block availability (excluding expired PENDING holds).
+def _blocking_booking_filter(now: datetime) -> Any:
+    return or_(
+        Booking.status.in_(("CONFIRMED", "ONGOING", "DISPUTED")),
+        and_(
+            Booking.status == "PENDING",
+            or_(
+                Booking.hold_expires_at.is_(None),
+                Booking.hold_expires_at > now,
+            ),
+        ),
+    )
+
+
 class BookingService:
     """Business logic for equipment booking transactions, lifecycle transitions, and analytics."""
 
@@ -250,10 +279,18 @@ class BookingService:
     ) -> BookingDetail:
         start_at = _to_utc_naive(payload.start_at)
         end_at = _to_utc_naive(payload.end_at)
+        now = _utcnow_naive()
+
         if end_at <= start_at:
             raise AppException(
                 code="VALIDATION_ERROR",
                 message="endAt must be strictly after startAt.",
+                status_code=422,
+            )
+        if start_at < now:
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="startAt cannot be in the past.",
                 status_code=422,
             )
 
@@ -282,19 +319,101 @@ class BookingService:
                 status_code=400,
             )
 
-        rental_days = max(1, math.ceil((end_at - start_at).total_seconds() / 86400.0))
-        if rental_days < equipment.minimum_rental_days:
+        notice_hours = int(equipment.booking_notice_hours or 0)
+        if notice_hours > 0 and start_at < now + timedelta(hours=notice_hours):
             raise AppException(
-                code="DURATION_BELOW_MINIMUM",
-                message=f"Minimum rental duration is {equipment.minimum_rental_days} day(s).",
+                code="BOOKING_NOTICE_VIOLATION",
+                message=f"Equipment requires at least {notice_hours} hour(s) advance booking notice.",
                 status_code=422,
             )
-        if equipment.maximum_rental_days is not None and rental_days > equipment.maximum_rental_days:
+
+        requested_type = payload.rental_type.strip().lower()
+        equipment_model = (equipment.rental_model or "DAILY").strip().upper()
+        if requested_type == "hourly" and equipment_model not in ("HOURLY", "BOTH"):
             raise AppException(
-                code="DURATION_ABOVE_MAXIMUM",
-                message=f"Maximum rental duration is {equipment.maximum_rental_days} day(s).",
+                code="UNSUPPORTED_RENTAL_TYPE",
+                message="This equipment does not support hourly rentals.",
                 status_code=422,
             )
+        if requested_type == "daily" and equipment_model not in ("DAILY", "BOTH"):
+            raise AppException(
+                code="UNSUPPORTED_RENTAL_TYPE",
+                message="This equipment does not support daily rentals.",
+                status_code=422,
+            )
+
+        rental_hours: int | None = None
+        rental_days = 1
+
+        if requested_type == "hourly":
+            computed_hours = derive_rental_hours(start_at=start_at, end_at=end_at)
+            if payload.rental_hours is not None and payload.rental_hours != computed_hours:
+                raise AppException(
+                    code="VALIDATION_ERROR",
+                    message="rentalHours does not match the duration between startAt and endAt.",
+                    status_code=422,
+                )
+            rental_hours = payload.rental_hours or computed_hours
+
+            if equipment.rental_price_per_hour is None or Decimal(equipment.rental_price_per_hour) <= 0:
+                raise AppException(
+                    code="INVALID_EQUIPMENT_PRICING",
+                    message="Equipment hourly rate is not configured.",
+                    status_code=422,
+                )
+
+            min_hours = int(equipment.minimum_rental_hours or 1)
+            if rental_hours < min_hours:
+                raise AppException(
+                    code="DURATION_BELOW_MINIMUM",
+                    message=f"Minimum hourly rental duration is {min_hours} hour(s).",
+                    status_code=422,
+                )
+            if equipment.maximum_rental_hours is not None and rental_hours > equipment.maximum_rental_hours:
+                raise AppException(
+                    code="DURATION_ABOVE_MAXIMUM",
+                    message=f"Maximum hourly rental duration is {equipment.maximum_rental_hours} hour(s).",
+                    status_code=422,
+                )
+
+            if equipment.available_weekdays:
+                allowed_days = {
+                    w.strip().upper()[:3] for w in equipment.available_weekdays.split(",") if w.strip()
+                }
+                start_day = start_at.strftime("%a").upper()[:3]
+                if allowed_days and start_day not in allowed_days:
+                    raise AppException(
+                        code="OUTSIDE_AVAILABLE_WEEKDAYS",
+                        message=f"Equipment is not available on {start_at.strftime('%A')}.",
+                        status_code=422,
+                    )
+
+            if equipment.operating_hours_start and equipment.operating_hours_end:
+                op_start = _parse_hhmm(equipment.operating_hours_start)
+                op_end = _parse_hhmm(equipment.operating_hours_end)
+                if start_at.date() != end_at.date() or start_at.time() < op_start or end_at.time() > op_end:
+                    raise AppException(
+                        code="OUTSIDE_OPERATING_HOURS",
+                        message=(
+                            f"Hourly bookings must fall within operating hours "
+                            f"({equipment.operating_hours_start} - {equipment.operating_hours_end})."
+                        ),
+                        status_code=422,
+                    )
+        else:
+            rental_days = derive_rental_days(start_at=start_at, end_at=end_at)
+            if rental_days < equipment.minimum_rental_days:
+                raise AppException(
+                    code="DURATION_BELOW_MINIMUM",
+                    message=f"Minimum rental duration is {equipment.minimum_rental_days} day(s).",
+                    status_code=422,
+                )
+            if equipment.maximum_rental_days is not None and rental_days > equipment.maximum_rental_days:
+                raise AppException(
+                    code="DURATION_ABOVE_MAXIMUM",
+                    message=f"Maximum rental duration is {equipment.maximum_rental_days} day(s).",
+                    status_code=422,
+                )
 
         for addr_id, label in (
             (payload.pickup_address_id, "pickupAddressId"),
@@ -317,7 +436,7 @@ class BookingService:
         overlap_booking_stmt = _apply_update_lock(
             select(Booking.booking_id).where(
                 Booking.equipment_id == equipment.equipment_id,
-                Booking.status.in_(BLOCKING_BOOKING_STATUSES),
+                _blocking_booking_filter(now),
                 Booking.start_at < end_at,
                 Booking.end_at > start_at,
             ),
@@ -347,10 +466,42 @@ class BookingService:
                 status_code=409,
             )
 
-        daily_rate = Decimal(equipment.rental_price_per_day).quantize(TWO_PLACES)
-        deposit = Decimal(equipment.security_deposit).quantize(TWO_PLACES)
-        sub_total = (daily_rate * Decimal(rental_days)).quantize(TWO_PLACES)
-        total_amount = (sub_total + deposit).quantize(TWO_PLACES)
+        transport_charge = (
+            Decimal("0.00")
+            if equipment.transportation_included
+            else Decimal(equipment.transportation_charge or 0)
+        )
+        fuel_charge = (
+            Decimal("0.00")
+            if equipment.fuel_included
+            else Decimal(equipment.fuel_charge or 0)
+        )
+        additional_charges = (
+            Decimal(equipment.additional_hourly_charge or 0)
+            if requested_type == "hourly"
+            else Decimal("0.00")
+        )
+
+        breakdown = calculate_rental_cost(
+            rental_price_per_day=Decimal(equipment.rental_price_per_day or 0),
+            rental_days=rental_days,
+            rental_type=requested_type,  # type: ignore[arg-type]
+            hourly_rate=(
+                Decimal(equipment.rental_price_per_hour)
+                if equipment.rental_price_per_hour is not None
+                else None
+            ),
+            rental_hours=rental_hours,
+            driver_included=bool(equipment.driver_included),
+            transportation_charge=transport_charge,
+            fuel_charge=fuel_charge,
+            additional_charges=additional_charges,
+            security_deposit=Decimal(equipment.security_deposit or 0),
+            include_tax=payload.include_tax,
+            price_source="DATABASE_LISTING",
+        )
+
+        hold_expires_at = now + timedelta(minutes=HOLD_EXPIRY_MINUTES)
 
         booking = Booking(
             booking_number=_generate_booking_number(db),
@@ -360,47 +511,45 @@ class BookingService:
             delivery_address_id=payload.delivery_address_id,
             start_at=start_at,
             end_at=end_at,
-            rental_days=rental_days,
-            rental_price_per_day=daily_rate,
-            security_deposit=deposit,
-            sub_total=sub_total,
-            total_amount=total_amount,
-            currency_code="INR",
+            rental_days=breakdown.rental_days,
+            rental_type=requested_type.upper(),
+            rental_hours=breakdown.rental_hours,
+            hourly_rate=breakdown.hourly_rate,
+            driver_included=bool(equipment.driver_included),
+            hold_expires_at=hold_expires_at,
+            rental_price_per_day=breakdown.rental_price_per_day,
+            security_deposit=breakdown.security_deposit,
+            sub_total=breakdown.taxable_amount,
+            total_amount=breakdown.total_payable,
+            currency_code=breakdown.currency_code,
             status="PENDING",
             renter_notes=payload.renter_notes,
         )
         db.add(booking)
         db.flush()
 
-        db.add_all(
-            [
-                BookingCharge(
-                    booking_id=booking.booking_id,
-                    charge_type="RENTAL",
-                    description=f"Equipment rental ({rental_days} day(s) @ {daily_rate}/day)",
-                    quantity=Decimal(rental_days).quantize(TWO_PLACES),
-                    unit_price=daily_rate,
-                    amount=sub_total,
-                    is_refundable=False,
-                ),
-                BookingCharge(
-                    booking_id=booking.booking_id,
-                    charge_type="SECURITY_DEPOSIT",
-                    description="Refundable security deposit",
-                    quantity=Decimal("1.00"),
-                    unit_price=deposit,
-                    amount=deposit,
-                    is_refundable=True,
-                ),
-                BookingStatusHistory(
-                    booking_id=booking.booking_id,
-                    previous_status=None,
-                    new_status="PENDING",
-                    changed_by=renter_id,
-                    change_reason="Booking created",
-                ),
-            ]
+        charge_rows: list[Any] = [
+            BookingCharge(
+                booking_id=booking.booking_id,
+                charge_type=item.charge_type,
+                description=item.description,
+                quantity=Decimal(item.quantity).quantize(TWO_PLACES),
+                unit_price=item.unit_price,
+                amount=item.amount,
+                is_refundable=item.is_refundable,
+            )
+            for item in breakdown.line_items
+        ]
+        charge_rows.append(
+            BookingStatusHistory(
+                booking_id=booking.booking_id,
+                previous_status=None,
+                new_status="PENDING",
+                changed_by=renter_id,
+                change_reason="Booking created",
+            )
         )
+        db.add_all(charge_rows)
         db.commit()
 
         loaded = _load_booking_detail(db, booking.booking_id)
@@ -593,6 +742,18 @@ class BookingService:
             )
 
         now = _utcnow_naive()
+        if (
+            action == "confirm"
+            and booking.status == "PENDING"
+            and booking.hold_expires_at is not None
+            and booking.hold_expires_at <= now
+        ):
+            raise AppException(
+                code="BOOKING_HOLD_EXPIRED",
+                message="This pending booking hold has expired.",
+                status_code=409,
+            )
+
         previous_status = booking.status
         reason = payload.reason if payload and payload.reason else f"Booking {action}ed"
 
@@ -805,4 +966,185 @@ class BookingService:
             statusCounts=status_counts,
             monthlySeries=monthly_series,
             topCategories=top_categories,
+        )
+
+    @staticmethod
+    # Compute hourly or daily availability slots, maintenance blocks, and anonymized booking conflicts.
+    def get_equipment_availability(
+        db: Session,
+        equipment_id: int,
+        target_date: date | str,
+        rental_type: str = "daily",
+        duration_hours: int | None = None,
+    ) -> EquipmentSlotAvailabilityData:
+        equipment = db.scalar(select(Equipment).where(Equipment.equipment_id == equipment_id))
+        if equipment is None:
+            raise AppException(
+                code="EQUIPMENT_NOT_FOUND",
+                message=f"Equipment {equipment_id} was not found.",
+                status_code=404,
+            )
+
+        if isinstance(target_date, str):
+            try:
+                parsed_date = date.fromisoformat(target_date.strip())
+            except ValueError as exc:
+                raise AppException(
+                    code="VALIDATION_ERROR",
+                    message=f"Invalid date format: '{target_date}'. Expected YYYY-MM-DD.",
+                    status_code=422,
+                ) from exc
+        else:
+            parsed_date = target_date
+
+        norm_type = rental_type.strip().lower() if isinstance(rental_type, str) else "daily"
+        if norm_type not in ("hourly", "daily"):
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="rentalType must be 'hourly' or 'daily'.",
+                status_code=422,
+            )
+
+        day_start = datetime.combine(parsed_date, time(0, 0, 0))
+        day_end = day_start + timedelta(days=1)
+        now = _utcnow_naive()
+
+        blocks = list(
+            db.scalars(
+                select(EquipmentAvailabilityBlock)
+                .where(
+                    EquipmentAvailabilityBlock.equipment_id == equipment_id,
+                    EquipmentAvailabilityBlock.start_at < day_end,
+                    EquipmentAvailabilityBlock.end_at > day_start,
+                )
+                .order_by(EquipmentAvailabilityBlock.start_at.asc())
+            ).all()
+        )
+        bookings = list(
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.equipment_id == equipment_id,
+                    _blocking_booking_filter(now),
+                    Booking.start_at < day_end,
+                    Booking.end_at > day_start,
+                )
+                .order_by(Booking.start_at.asc())
+            ).all()
+        )
+
+        maintenance_blocks = [
+            {
+                "startAt": b.start_at.isoformat(),
+                "endAt": b.end_at.isoformat(),
+                "blockType": b.block_type,
+                "reason": b.reason,
+            }
+            for b in blocks
+        ]
+        # Anonymized booking conflicts only: never expose bookingId, renterId, or PII.
+        booking_conflicts = [
+            {
+                "startAt": bk.start_at.isoformat(),
+                "endAt": bk.end_at.isoformat(),
+                "status": bk.status,
+            }
+            for bk in bookings
+        ]
+
+        op_start_str = equipment.operating_hours_start or "06:00"
+        op_end_str = equipment.operating_hours_end or "20:00"
+        op_start_time = _parse_hhmm(op_start_str)
+        op_end_time = _parse_hhmm(op_end_str)
+
+        equipment_model = (equipment.rental_model or "DAILY").strip().upper()
+        supports_type = (
+            (norm_type == "hourly" and equipment_model in ("HOURLY", "BOTH"))
+            or (norm_type == "daily" and equipment_model in ("DAILY", "BOTH"))
+        )
+
+        weekday_ok = True
+        if equipment.available_weekdays:
+            allowed_days = {
+                w.strip().upper()[:3] for w in equipment.available_weekdays.split(",") if w.strip()
+            }
+            day_abbr = parsed_date.strftime("%a").upper()[:3]
+            if allowed_days and day_abbr not in allowed_days:
+                weekday_ok = False
+
+        available_slots: list[dict[str, Any]] = []
+        unavailable_slots: list[dict[str, Any]] = []
+        notice_cutoff = now + timedelta(hours=int(equipment.booking_notice_hours or 0))
+
+        if norm_type == "hourly":
+            step_hours = max(1, int(duration_hours or equipment.minimum_rental_hours or 1))
+            cursor = datetime.combine(parsed_date, op_start_time)
+            op_end_dt = datetime.combine(parsed_date, op_end_time)
+            while cursor + timedelta(hours=step_hours) <= op_end_dt:
+                slot_end = cursor + timedelta(hours=step_hours)
+                has_block = any(b.start_at < slot_end and b.end_at > cursor for b in blocks)
+                has_booking = any(bk.start_at < slot_end and bk.end_at > cursor for bk in bookings)
+                is_past_or_notice = cursor < notice_cutoff
+                slot_info: dict[str, Any] = {
+                    "startAt": cursor.isoformat(),
+                    "endAt": slot_end.isoformat(),
+                    "label": f"{cursor.strftime('%H:%M')} - {slot_end.strftime('%H:%M')}",
+                }
+                if not supports_type or not weekday_ok or is_past_or_notice or has_block or has_booking:
+                    slot_info["reason"] = (
+                        "UNSUPPORTED_RENTAL_TYPE"
+                        if not supports_type
+                        else "UNAVAILABLE_WEEKDAY"
+                        if not weekday_ok
+                        else "PAST_OR_NOTICE"
+                        if is_past_or_notice
+                        else "MAINTENANCE_BLOCK"
+                        if has_block
+                        else "BOOKED"
+                    )
+                    unavailable_slots.append(slot_info)
+                else:
+                    available_slots.append(slot_info)
+                cursor += timedelta(hours=1)
+            min_dur = int(equipment.minimum_rental_hours or 1)
+            max_dur = equipment.maximum_rental_hours
+        else:
+            has_block = len(blocks) > 0
+            has_booking = len(bookings) > 0
+            is_past_or_notice = day_start < notice_cutoff
+            day_slot: dict[str, Any] = {
+                "startAt": day_start.isoformat(),
+                "endAt": day_end.isoformat(),
+                "label": parsed_date.isoformat(),
+            }
+            if not supports_type or not weekday_ok or is_past_or_notice or has_block or has_booking:
+                day_slot["reason"] = (
+                    "UNSUPPORTED_RENTAL_TYPE"
+                    if not supports_type
+                    else "UNAVAILABLE_WEEKDAY"
+                    if not weekday_ok
+                    else "PAST_OR_NOTICE"
+                    if is_past_or_notice
+                    else "MAINTENANCE_BLOCK"
+                    if has_block
+                    else "BOOKED"
+                )
+                unavailable_slots.append(day_slot)
+            else:
+                available_slots.append(day_slot)
+            min_dur = int(equipment.minimum_rental_days or 1)
+            max_dur = equipment.maximum_rental_days
+
+        return EquipmentSlotAvailabilityData(
+            equipmentId=equipment_id,
+            date=parsed_date.isoformat(),
+            rentalType=norm_type,  # type: ignore[arg-type]
+            durationHours=duration_hours if norm_type == "hourly" else None,
+            operatingHours={"start": op_start_str, "end": op_end_str},
+            availableSlots=available_slots,
+            unavailableSlots=unavailable_slots,
+            maintenanceBlocks=maintenance_blocks,
+            bookingConflicts=booking_conflicts,
+            minimumDuration=min_dur,
+            maximumDuration=max_dur,
         )
