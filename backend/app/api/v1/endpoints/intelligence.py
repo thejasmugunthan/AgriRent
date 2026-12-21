@@ -2,15 +2,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.dependencies.db import get_db
-from app.engines.nl_parser import SearchParseRequest
-from app.engines.recommendation import RecommendationRequest
+from app.engines.nl_parser import (
+    SearchParseRequest,
+    parse_natural_language_query,
+    summarize_applied_filters,
+)
+from app.engines.recommendation import RecommendationRequest, recommend_equipment
 from app.schemas.marketplace import PricingEstimateRequest
 from app.services.intelligence_client import IntelligenceClient
 
@@ -39,6 +43,25 @@ class IntelligenceSearchRequest(BaseModel):
         ge=1,
         le=365,
         validation_alias=AliasChoices("rental_days", "rentalDays"),
+    )
+    rental_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=240,
+        validation_alias=AliasChoices("rental_hours", "rentalHours"),
+    )
+    rental_model: Literal["HOURLY", "DAILY", "BOTH", "hourly", "daily", "both"] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("rental_model", "rentalModel", "rental_type", "rentalType"),
+    )
+    driver_required: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("driver_required", "driverRequired", "with_driver", "withDriver"),
+    )
+    max_price_per_hour: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0.00"),
+        validation_alias=AliasChoices("max_price_per_hour", "maxPricePerHour", "budget_per_hour", "budgetPerHour"),
     )
     start_at: datetime | None = Field(
         default=None,
@@ -120,10 +143,29 @@ class IntelligenceRecommendRequest(BaseModel):
         le=365,
         validation_alias=AliasChoices("rental_days", "rentalDays"),
     )
+    rental_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=240,
+        validation_alias=AliasChoices("rental_hours", "rentalHours"),
+    )
+    rental_model: Literal["HOURLY", "DAILY", "BOTH", "hourly", "daily", "both"] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("rental_model", "rentalModel", "rental_type", "rentalType"),
+    )
+    driver_required: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("driver_required", "driverRequired", "with_driver", "withDriver"),
+    )
     max_price_per_day: Decimal | None = Field(
         default=None,
         gt=Decimal("0.00"),
         validation_alias=AliasChoices("max_price_per_day", "maxPricePerDay", "budget_per_day", "budgetPerDay"),
+    )
+    max_price_per_hour: Decimal | None = Field(
+        default=None,
+        gt=Decimal("0.00"),
+        validation_alias=AliasChoices("max_price_per_hour", "maxPricePerHour", "budget_per_hour", "budgetPerHour"),
     )
     include_unavailable_alternatives: bool = Field(
         default=True,
@@ -135,23 +177,30 @@ class IntelligenceRecommendRequest(BaseModel):
     )
     limit: int = Field(default=20, ge=1, le=50)
 
-    def to_recommendation_request_or_dict(self) -> RecommendationRequest | dict[str, Any]:
-        if self.query:
-            return self.model_dump(by_alias=False, exclude_none=True)
+    def to_recommendation_request(self) -> RecommendationRequest:
+        parsed = parse_natural_language_query(self.query) if self.query else None
         return RecommendationRequest(
-            crop=self.crop,
-            operation_keyword=self.operation_keyword,
-            category_slug=self.category_slug,
-            location=self.location,
-            state_code=self.state_code,
+            crop=self.crop or (parsed.crop if parsed else None),
+            operation_keyword=self.operation_keyword or (parsed.operation_keyword if parsed else None),
+            category_slug=self.category_slug or (parsed.category_slug if parsed else None),
+            location=self.location or (parsed.location if parsed else None),
+            state_code=self.state_code or (parsed.state_code if parsed else None),
             district=self.district,
-            postal_code=self.postal_code,
+            postal_code=self.postal_code or (parsed.postal_code if parsed else None),
             latitude=self.latitude,
             longitude=self.longitude,
             start_at=self.start_at,
             end_at=self.end_at,
-            rental_days=self.rental_days,
-            max_price_per_day=self.max_price_per_day,
+            rental_days=self.rental_days or (parsed.rental_days if parsed else None),
+            rental_hours=self.rental_hours or (parsed.rental_hours if parsed else None),
+            rental_model=self.rental_model or (parsed.rental_model_hint if parsed else None),
+            driver_required=(
+                self.driver_required
+                if self.driver_required is not None
+                else (parsed.driver_required if parsed else None)
+            ),
+            max_price_per_day=self.max_price_per_day or (parsed.max_price_per_day if parsed else None),
+            max_price_per_hour=self.max_price_per_hour or (parsed.max_price_per_hour if parsed else None),
             include_unavailable_alternatives=self.include_unavailable_alternatives,
             allow_out_of_state=self.allow_out_of_state,
             limit=self.limit,
@@ -179,7 +228,56 @@ async def intelligence_search(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     request_id = getattr(request.state, "request_id", None)
-    data = await IntelligenceClient.search(payload, db=db, request_id=request_id)
+    filters = parse_natural_language_query(payload.query)
+    applied = summarize_applied_filters(filters)
+    rec_req = RecommendationRequest(
+        crop=payload.crop or filters.crop,
+        operation_keyword=filters.operation_keyword,
+        category_slug=filters.category_slug,
+        location=payload.location or filters.location,
+        state_code=filters.state_code,
+        postal_code=filters.postal_code,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        start_at=payload.start_at,
+        end_at=payload.end_at,
+        rental_days=payload.rental_days or filters.rental_days,
+        rental_hours=payload.rental_hours or filters.rental_hours,
+        rental_model=payload.rental_model or filters.rental_model_hint,
+        driver_required=(
+            payload.driver_required
+            if payload.driver_required is not None
+            else filters.driver_required
+        ),
+        max_price_per_day=payload.budget_per_day or filters.max_price_per_day,
+        max_price_per_hour=payload.max_price_per_hour or filters.max_price_per_hour,
+        include_unavailable_alternatives=payload.include_unavailable_alternatives,
+        allow_out_of_state=payload.allow_out_of_state,
+        limit=payload.limit,
+    )
+    rec_result = recommend_equipment(db=db, req=rec_req)
+    data = {
+        "rawQuery": payload.query,
+        "parsedFilters": filters.model_dump(mode="json", by_alias=True),
+        "appliedFilters": applied,
+        "cropResolved": rec_result.crop_resolved,
+        "operationsMatched": rec_result.operations_matched,
+        "recommendedCategories": [
+            item.model_dump(mode="json", by_alias=True)
+            for item in rec_result.recommended_categories
+        ],
+        "recommendations": [
+            item.model_dump(mode="json", by_alias=True)
+            for item in rec_result.recommendations
+        ],
+        "unavailableAlternatives": [
+            item.model_dump(mode="json", by_alias=True)
+            for item in rec_result.unavailable_alternatives
+        ],
+        "totalCandidatesEvaluated": rec_result.total_candidates_evaluated,
+        "limitations": rec_result.limitations,
+        "pipelineStepsExecuted": rec_result.pipeline_steps_executed,
+    }
     return {
         "success": True,
         "data": data,
@@ -195,7 +293,7 @@ async def intelligence_recommend(
 ) -> dict[str, Any]:
     request_id = getattr(request.state, "request_id", None)
     data = await IntelligenceClient.recommend(
-        payload.to_recommendation_request_or_dict(),
+        payload.to_recommendation_request(),
         db=db,
         request_id=request_id,
     )

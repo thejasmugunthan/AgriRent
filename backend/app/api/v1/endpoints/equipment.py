@@ -51,14 +51,46 @@ def list_equipment(
 
 
 @router.get("/owner/me", summary="List authenticated owner's equipment listings")
-# List all equipment owned by the authenticated owner across statuses.
+# List equipment owned by the authenticated owner across statuses with pagination.
 def list_owner_equipment(
     request: Request,
     status_filter: str | None = Query(default=None, alias="status", max_length=30),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=20, ge=1, le=100),
     current_user: User = Depends(require_roles("EquipmentOwner", "Admin")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    data = MarketplaceService.list_owner_equipment(db, current_user.user_id, status=status_filter)
+    data = MarketplaceService.list_owner_equipment(
+        db,
+        current_user.user_id,
+        status=status_filter,
+        page=page,
+        page_size=pageSize,
+    )
+    return {
+        "success": True,
+        "data": data.model_dump(),
+        "meta": {"requestId": getattr(request.state, "request_id", None)},
+    }
+
+
+@router.get("/{equipment_id}/availability", summary="Get equipment slot availability for a date")
+# Return hourly or daily availability slots, maintenance blocks, and anonymized conflicts.
+def get_equipment_slot_availability(
+    equipment_id: int,
+    request: Request,
+    date: str = Query(..., min_length=10, max_length=10),
+    rentalType: str = Query(default="daily"),
+    durationHours: int | None = Query(default=None, ge=1, le=24),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    data = MarketplaceService.get_equipment_slot_availability(
+        db,
+        equipment_id,
+        target_date=date,
+        rental_type=rentalType,
+        duration_hours=durationHours,
+    )
     return {
         "success": True,
         "data": data.model_dump(),

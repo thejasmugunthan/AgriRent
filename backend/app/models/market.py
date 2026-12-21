@@ -109,6 +109,53 @@ class Equipment(Base):
         "MinimumRentalDays", SmallInteger, nullable=False, default=1, server_default=text("1")
     )
     maximum_rental_days: Mapped[int | None] = mapped_column("MaximumRentalDays", SmallInteger, nullable=True)
+    rental_model: Mapped[str] = mapped_column(
+        "RentalModel", VARCHAR(20), nullable=False, default="DAILY", server_default=text("'DAILY'")
+    )
+    rental_price_per_hour: Mapped[Decimal | None] = mapped_column(
+        "RentalPricePerHour", DECIMAL(18, 2, asdecimal=True), nullable=True
+    )
+    minimum_rental_hours: Mapped[int] = mapped_column(
+        "MinimumRentalHours", SmallInteger, nullable=False, default=1, server_default=text("1")
+    )
+    maximum_rental_hours: Mapped[int | None] = mapped_column("MaximumRentalHours", SmallInteger, nullable=True)
+    driver_included: Mapped[bool] = mapped_column(
+        "DriverIncluded", BIT, nullable=False, default=False, server_default=text("0")
+    )
+    fuel_included: Mapped[bool] = mapped_column(
+        "FuelIncluded", BIT, nullable=False, default=False, server_default=text("0")
+    )
+    transportation_included: Mapped[bool] = mapped_column(
+        "TransportationIncluded", BIT, nullable=False, default=False, server_default=text("0")
+    )
+    additional_hourly_charge: Mapped[Decimal] = mapped_column(
+        "AdditionalHourlyCharge",
+        DECIMAL(18, 2, asdecimal=True),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
+    )
+    transportation_charge: Mapped[Decimal] = mapped_column(
+        "TransportationCharge",
+        DECIMAL(18, 2, asdecimal=True),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
+    )
+    fuel_charge: Mapped[Decimal] = mapped_column(
+        "FuelCharge",
+        DECIMAL(18, 2, asdecimal=True),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
+    )
+    service_area: Mapped[str | None] = mapped_column("ServiceArea", NVARCHAR(250), nullable=True)
+    operating_hours_start: Mapped[str | None] = mapped_column("OperatingHoursStart", VARCHAR(5), nullable=True)
+    operating_hours_end: Mapped[str | None] = mapped_column("OperatingHoursEnd", VARCHAR(5), nullable=True)
+    available_weekdays: Mapped[str | None] = mapped_column("AvailableWeekdays", VARCHAR(50), nullable=True)
+    booking_notice_hours: Mapped[int] = mapped_column(
+        "BookingNoticeHours", SmallInteger, nullable=False, default=0, server_default=text("0")
+    )
     status: Mapped[str] = mapped_column(
         "Status", VARCHAR(30), nullable=False, default="DRAFT", server_default=text("'DRAFT'")
     )

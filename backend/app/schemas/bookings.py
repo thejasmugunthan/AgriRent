@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.marketplace import PaginationMeta
 
@@ -11,6 +12,20 @@ class BookingCreateRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, str_strip_whitespace=True, extra="forbid")
 
     equipment_id: int = Field(..., gt=0, validation_alias=AliasChoices("equipmentId", "equipment_id"))
+    rental_type: Literal["hourly", "daily"] = Field(
+        default="daily",
+        validation_alias=AliasChoices("rentalType", "rental_type"),
+    )
+    rental_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=24,
+        validation_alias=AliasChoices("rentalHours", "rental_hours"),
+    )
+    include_tax: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("includeTax", "include_tax"),
+    )
     start_at: datetime = Field(..., validation_alias=AliasChoices("startAt", "start_at"))
     end_at: datetime = Field(..., validation_alias=AliasChoices("endAt", "end_at"))
     pickup_address_id: int | None = Field(
@@ -28,6 +43,13 @@ class BookingCreateRequest(BaseModel):
         max_length=1000,
         validation_alias=AliasChoices("renterNotes", "renter_notes"),
     )
+
+    @field_validator("rental_type", mode="before")
+    @classmethod
+    def _normalize_rental_type(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @model_validator(mode="after")
     # Validate that endAt is strictly later than startAt.
@@ -82,8 +104,15 @@ class BookingSummaryItem(BaseModel):
     StartAt: str
     EndAt: str
     ActualReturnAt: str | None = None
+    RentalType: str = "DAILY"
     RentalDays: int
+    RentalHours: int | None = None
     RentalPricePerDay: float
+    HourlyRate: float | None = None
+    DriverIncluded: bool = False
+    FuelIncluded: bool = False
+    TransportationIncluded: bool = False
+    HoldExpiresAt: str | None = None
     SecurityDeposit: float
     SubTotal: float
     TotalAmount: float

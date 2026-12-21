@@ -33,6 +33,8 @@ export default function BrowseMachines() {
   const [location, setLocation] = useState("");
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
+  const [rentalModelFilter, setRentalModelFilter] = useState<"" | "HOURLY" | "DAILY">("");
+  const [driverFilter, setDriverFilter] = useState<"" | "WITH_DRIVER" | "WITHOUT_DRIVER">("");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [loading, setLoading] = useState(true);
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -114,6 +116,17 @@ export default function BrowseMachines() {
       .filter((item) => {
         if (minPrice && item.rentalPrice < Number(minPrice)) return false;
         if (maxPrice && item.rentalPrice > Number(maxPrice)) return false;
+        if (rentalModelFilter) {
+          const model = item.rentalModel ?? "DAILY";
+          if (rentalModelFilter === "HOURLY" && model !== "HOURLY" && model !== "BOTH") {
+            return false;
+          }
+          if (rentalModelFilter === "DAILY" && model !== "DAILY" && model !== "BOTH") {
+            return false;
+          }
+        }
+        if (driverFilter === "WITH_DRIVER" && !item.driverIncluded) return false;
+        if (driverFilter === "WITHOUT_DRIVER" && item.driverIncluded) return false;
         return true;
       })
       .sort((a, b) =>
@@ -121,7 +134,7 @@ export default function BrowseMachines() {
           ? a.rentalPrice - b.rentalPrice
           : b.rentalPrice - a.rentalPrice
       );
-  }, [listings, minPrice, maxPrice, sortOrder]);
+  }, [listings, minPrice, maxPrice, rentalModelFilter, driverFilter, sortOrder]);
 
   // Apply search filters against FastAPI /api/v1/equipment.
   const handleFilterSubmit = (e: React.FormEvent) => {
@@ -136,6 +149,8 @@ export default function BrowseMachines() {
     setLocation("");
     setMinPrice("");
     setMaxPrice("");
+    setRentalModelFilter("");
+    setDriverFilter("");
     setGeoNotice(null);
     loadMarketplace({ query: "", category: "", location: "" });
   };
@@ -149,7 +164,7 @@ export default function BrowseMachines() {
               Browse Equipment
             </h1>
             <p className="mt-1 text-sm text-agri-muted">
-              Search verified agricultural machinery and check daily rates
+              Search verified agricultural machinery with hourly and daily rental options
             </p>
           </div>
           <Button
@@ -243,6 +258,55 @@ export default function BrowseMachines() {
                 <LocateFixed className="h-4 w-4" />
               </Button>
             </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-agri-border pt-3">
+            <span className="text-xs font-semibold uppercase tracking-wider text-agri-secondary">
+              Rental Mode:
+            </span>
+            {(
+              [
+                { value: "", label: "All Modes" },
+                { value: "HOURLY", label: "Hourly" },
+                { value: "DAILY", label: "Daily" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => setRentalModelFilter(opt.value)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  rentalModelFilter === opt.value
+                    ? "border-agri-forest bg-agri-forest text-white"
+                    : "border-agri-border bg-agri-ivory text-agri-ink hover:bg-agri-ivory-muted"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+
+            <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-agri-secondary">
+              Operator:
+            </span>
+            {(
+              [
+                { value: "", label: "Any" },
+                { value: "WITH_DRIVER", label: "With Driver" },
+                { value: "WITHOUT_DRIVER", label: "Without Driver" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => setDriverFilter(opt.value)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  driverFilter === opt.value
+                    ? "border-agri-forest bg-agri-forest text-white"
+                    : "border-agri-border bg-agri-ivory text-agri-ink hover:bg-agri-ivory-muted"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
           {geoNotice ? (
             <p className="mt-2 text-xs text-agri-muted">{geoNotice}</p>

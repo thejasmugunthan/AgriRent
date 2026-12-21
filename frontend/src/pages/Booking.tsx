@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Calendar from "react-calendar";
 import "react-calendar/dist/Calendar.css";
@@ -7,8 +7,11 @@ import {
   ArrowLeft,
   Calendar as CalendarIcon,
   CheckCircle2,
+  Clock,
+  Info,
   MapPin,
   Receipt,
+  UserCheck,
 } from "lucide-react";
 import { Navbar } from "@/components/landing/Navbar";
 import { Footer } from "@/components/landing/Footer";
@@ -16,7 +19,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/hooks/useAuth";
 import { fetchMyAddresses } from "@/services/authApi";
-import { createBooking } from "@/services/bookingsApi";
+import { BookingConflictError, createBooking } from "@/services/bookingsApi";
 import { extractApiError } from "@/services/httpClient";
 import {
   estimatePricing,
@@ -26,8 +29,11 @@ import {
 import { formatCurrencyINR } from "@/lib/utils";
 import type {
   AvailabilityBlock,
+  AvailabilitySlotsResponse,
   EquipmentDetail,
   PricingBreakdown,
+  RentalType,
+  TimeSlot,
   UserAddress,
 } from "@/types/marketplace";
 
@@ -49,7 +55,7 @@ function intervalsOverlap(
   return aStart < bEnd && aEnd > bStart;
 }
 
-// Render the equipment booking page with calendar availability and deterministic cost breakdown.
+// Render the 5-step equipment booking page supporting hourly slots and daily rentals.
 export default function Booking() {
   const { machineId } = useParams<{ machineId: string }>();
   const navigate = useNavigate();
@@ -61,6 +67,10 @@ export default function Booking() {
   const [deliveryAddressId, setDeliveryAddressId] = useState<string>("");
   const [renterNotes, setRenterNotes] = useState("");
 
+  // Step 1: Rental Model
+  const [rentalType, setRentalType] = useState<RentalType>("daily");
+
+  // Step 2: Date & Duration
   const todayStr = useMemo(() => toDateInputValue(new Date()), []);
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(() => {
@@ -68,12 +78,23 @@ export default function Booking() {
     d.setDate(d.getDate() + 1);
     return toDateInputValue(d);
   });
+  const [durationHours, setDurationHours] = useState<number>(2);
 
+  // Step 3: Hourly Time Slot Selection
+  const [slotsResponse, setSlotsResponse] =
+    useState<AvailabilitySlotsResponse | null>(null);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
+  const [slotRefreshTick, setSlotRefreshTick] = useState(0);
+
+  // Step 4 & 5: Pricing & Submission
   const [pricing, setPricing] = useState<PricingBreakdown | null>(null);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [conflictError, setConflictError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!machineId) {
@@ -99,6 +120,16 @@ export default function Booking() {
         setAddresses(userAddresses);
         const def = userAddresses.find((a) => a.isDefault) || userAddresses[0];
         if (def) setDeliveryAddressId(String(def.addressId));
+
+        // Default rentalType based on equipment rentalModel
+        const model = detail.rentalModel ?? "DAILY";
+        if (model === "HOURLY") {
+          setRentalType("hourly");
+        } else {
+          setRentalType("daily");
+        }
+        const minHours = detail.minimumRentalHours ?? 1;
+        setDurationHours((prev) => Math.max(minHours, prev));
       })
       .catch((err) => {
         if (active) {
@@ -114,34 +145,111 @@ export default function Booking() {
     };
   }, [machineId, isAuthenticated]);
 
-  const startAtIso = useMemo(
-    () => (startDate ? `${startDate}T00:00:00Z` : ""),
-    [startDate]
-  );
-  const endAtIso = useMemo(
-    () => (endDate ? `${endDate}T23:59:59Z` : ""),
-    [endDate]
-  );
+  const supportsHourly =
+    equipment?.rentalModel === "HOURLY" || equipment?.rentalModel === "BOTH";
+  const supportsDaily =
+    !equipment?.rentalModel ||
+    equipment?.rentalModel === "DAILY" ||
+    equipment?.rentalModel === "BOTH";
+
+  // Fetch live hourly slots when rentalType is hourly
+  useEffect(() => {
+    if (!machineId || !equipment || rentalType !== "hourly" || !startDate) {
+      setSlotsResponse(null);
+      setSelectedSlot(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSlotsLoading(true);
+    setSlotsError(null);
+    setSelectedSlot(null);
+
+    fetchEquipmentAvailability(
+      machineId,
+      {
+        date: startDate,
+        rentalType: "hourly",
+        durationHours,
+      },
+      controller.signal
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSlotsResponse(res);
+        }
+      })
+      .catch((err) => {
+        if (
+          !controller.signal.aborted &&
+          (err as { name?: string })?.name !== "CanceledError" &&
+          (err as { name?: string })?.name !== "AbortError"
+        ) {
+          setSlotsError(
+            extractApiError(err, "Unable to load hourly time slots for this date.")
+          );
+          setSlotsResponse(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setSlotsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [machineId, equipment, rentalType, startDate, durationHours, slotRefreshTick]);
 
   const rentalDays = useMemo(() => {
+    if (rentalType === "hourly") return 1;
     if (!startDate || !endDate) return 0;
     const s = new Date(`${startDate}T00:00:00`);
     const e = new Date(`${endDate}T00:00:00`);
     const diff = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
     return diff > 0 ? diff : 0;
-  }, [startDate, endDate]);
+  }, [rentalType, startDate, endDate]);
 
-  const hasOverlap = useMemo(() => {
-    if (!startDate || !endDate || rentalDays <= 0) return false;
+  const startAtIso = useMemo(() => {
+    if (rentalType === "hourly") {
+      return selectedSlot?.startAt ?? "";
+    }
+    return startDate ? `${startDate}T00:00:00Z` : "";
+  }, [rentalType, selectedSlot, startDate]);
+
+  const endAtIso = useMemo(() => {
+    if (rentalType === "hourly") {
+      return selectedSlot?.endAt ?? "";
+    }
+    return endDate ? `${endDate}T23:59:59Z` : "";
+  }, [rentalType, selectedSlot, endDate]);
+
+  const hasDailyOverlap = useMemo(() => {
+    if (rentalType !== "daily" || !startDate || !endDate || rentalDays <= 0) {
+      return false;
+    }
     const s = new Date(`${startDate}T00:00:00`);
     const e = new Date(`${endDate}T23:59:59`);
     return blocks.some((b) =>
       intervalsOverlap(s, e, new Date(b.startAt), new Date(b.endAt))
     );
-  }, [startDate, endDate, rentalDays, blocks]);
+  }, [rentalType, startDate, endDate, rentalDays, blocks]);
 
   const durationViolation = useMemo(() => {
-    if (!equipment || rentalDays <= 0) return null;
+    if (!equipment) return null;
+    if (rentalType === "hourly") {
+      const minH = equipment.minimumRentalHours ?? 1;
+      const maxH = equipment.maximumRentalHours;
+      if (durationHours < minH) {
+        return `Minimum hourly rental is ${minH} hour(s).`;
+      }
+      if (maxH && durationHours > maxH) {
+        return `Maximum hourly rental is ${maxH} hour(s).`;
+      }
+      return null;
+    }
+    if (rentalDays <= 0) return "End date must be on or after start date.";
     const min = equipment.minimumRentalDays ?? 1;
     const max = equipment.maximumRentalDays;
     if (rentalDays < min) {
@@ -151,10 +259,15 @@ export default function Booking() {
       return `Maximum rental period is ${max} day(s).`;
     }
     return null;
-  }, [equipment, rentalDays]);
+  }, [equipment, rentalType, rentalDays, durationHours]);
 
+  // Step 4: Real-time deterministic pricing estimate
   useEffect(() => {
-    if (!equipment || rentalDays <= 0 || durationViolation) {
+    if (!equipment || durationViolation) {
+      setPricing(null);
+      return;
+    }
+    if (rentalType === "daily" && rentalDays <= 0) {
       setPricing(null);
       return;
     }
@@ -163,7 +276,11 @@ export default function Booking() {
     setPricingLoading(true);
     estimatePricing({
       equipmentId: Number(equipment.id),
-      rentalDays,
+      rentalType,
+      rentalDays: rentalType === "daily" ? rentalDays : 1,
+      rentalHours: rentalType === "hourly" ? durationHours : undefined,
+      startAt: startAtIso || undefined,
+      endAt: endAtIso || undefined,
       includeTax: true,
     })
       .then((res) => {
@@ -179,60 +296,127 @@ export default function Booking() {
     return () => {
       active = false;
     };
-  }, [equipment, rentalDays, durationViolation]);
+  }, [
+    equipment,
+    rentalType,
+    rentalDays,
+    durationHours,
+    startAtIso,
+    endAtIso,
+    durationViolation,
+  ]);
 
-  // Determine whether a calendar day falls inside any availability block.
-  const isDateBlocked = (date: Date): boolean => {
-    const dayStart = new Date(date);
-    dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(date);
-    dayEnd.setHours(23, 59, 59, 999);
-    return blocks.some((b) =>
-      intervalsOverlap(dayStart, dayEnd, new Date(b.startAt), new Date(b.endAt))
-    );
-  };
+  // Determine whether a calendar day falls inside any availability block (for daily mode).
+  const isDateBlocked = useCallback(
+    (date: Date): boolean => {
+      if (rentalType === "hourly") return false;
+      const dayStart = new Date(date);
+      dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(date);
+      dayEnd.setHours(23, 59, 59, 999);
+      return blocks.some((b) =>
+        intervalsOverlap(dayStart, dayEnd, new Date(b.startAt), new Date(b.endAt))
+      );
+    },
+    [blocks, rentalType]
+  );
 
-  // Submit a new booking request to FastAPI /api/v1/bookings.
+  // Merge available and unavailable slots sorted chronologically
+  const allSlots = useMemo(() => {
+    if (!slotsResponse) return [];
+    const combined = [
+      ...slotsResponse.availableSlots.map((s) => ({ ...s, available: true })),
+      ...slotsResponse.unavailableSlots.map((s) => ({ ...s, available: false })),
+    ];
+    return combined.sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [slotsResponse]);
+
+  const hourlyRate =
+    equipment?.rentalPricePerHour && equipment.rentalPricePerHour > 0
+      ? equipment.rentalPricePerHour
+      : equipment?.rentalPrice ?? 0;
+  const dailyRate =
+    equipment?.rentalPricePerDay && equipment.rentalPricePerDay > 0
+      ? equipment.rentalPricePerDay
+      : equipment?.rentalPrice ?? 0;
+
+  const fallbackBase =
+    rentalType === "hourly"
+      ? hourlyRate * durationHours
+      : dailyRate * Math.max(1, rentalDays);
+  const fallbackTransport = equipment?.transportationIncluded
+    ? 0
+    : equipment?.transportationCharge ?? 0;
+  const fallbackFuel = equipment?.fuelIncluded
+    ? 0
+    : equipment?.fuelCharge ?? 0;
+  const fallbackTotal =
+    fallbackBase +
+    fallbackTransport +
+    fallbackFuel +
+    (equipment?.securityDeposit ?? 0);
+
+  const canConfirm =
+    !submitting &&
+    !durationViolation &&
+    (rentalType === "hourly"
+      ? Boolean(selectedSlot && selectedSlot.available)
+      : !hasDailyOverlap && rentalDays > 0);
+
+  // Step 5: Submit a new booking request to FastAPI /api/v1/bookings.
   const handleConfirmBooking = async () => {
     if (!equipment) return;
     if (!isAuthenticated) {
       navigate(`/login?redirect=/rent-machine/${equipment.id}`);
       return;
     }
-    if (hasOverlap || durationViolation || rentalDays <= 0) {
+    if (rentalType === "hourly" && !selectedSlot) {
+      setError("Please select an available time slot.");
+      return;
+    }
+    if (rentalType === "daily" && (hasDailyOverlap || rentalDays <= 0)) {
       setError("Please select a valid available date range.");
+      return;
+    }
+    if (durationViolation) {
+      setError(durationViolation);
       return;
     }
 
     setSubmitting(true);
     setError(null);
+    setConflictError(null);
     try {
       await createBooking({
         equipmentId: Number(equipment.id),
+        rentalType,
+        rentalHours: rentalType === "hourly" ? durationHours : undefined,
         startAt: startAtIso,
         endAt: endAtIso,
         deliveryAddressId: deliveryAddressId
           ? Number(deliveryAddressId)
           : undefined,
         renterNotes: renterNotes.trim() || undefined,
+        includeTax: true,
       });
       navigate("/my-rentals");
     } catch (err) {
-      setError(
-        extractApiError(
-          err,
-          "Booking could not be completed. The dates may already be reserved."
-        )
-      );
+      if (err instanceof BookingConflictError) {
+        setConflictError(err.message);
+        setSelectedSlot(null);
+        setSlotRefreshTick((t) => t + 1);
+      } else {
+        setError(
+          extractApiError(
+            err,
+            "Booking could not be completed. Please check your selection and try again."
+          )
+        );
+      }
     } finally {
       setSubmitting(false);
     }
   };
-
-  const fallbackTotal = equipment
-    ? equipment.rentalPrice * Math.max(1, rentalDays) +
-      (equipment.securityDeposit ?? 0)
-    : 0;
 
   return (
     <div className="min-h-screen bg-agri-ivory text-agri-ink">
@@ -259,120 +443,318 @@ export default function Booking() {
           </div>
         ) : (
           <div className="grid gap-8 lg:grid-cols-12">
-            {/* Left: Calendar & Availability */}
+            {/* Left Column: Steps 1, 2 & 3 */}
             <div className="space-y-6 lg:col-span-7">
+              {/* Equipment Header */}
               <div className="rounded-xl border border-agri-border-strong bg-white p-6 shadow-card">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <Badge variant="lime">Availability Calendar</Badge>
-                    <h1 className="mt-2 font-display text-2xl font-extrabold text-agri-ink">
-                      Book {equipment.name}
-                    </h1>
-                    <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-agri-muted">
-                      <MapPin className="h-4 w-4 text-agri-olive" />
-                      {equipment.locationLabel}
-                    </p>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="lime">{equipment.categoryName}</Badge>
+                  <Badge
+                    variant={equipment.driverIncluded ? "available" : "neutral"}
+                  >
+                    <UserCheck className="h-3 w-3" />
+                    {equipment.driverIncluded ? "With Driver" : "Without Driver"}
+                  </Badge>
                 </div>
-
-                <div className="mt-4 overflow-x-auto rounded-lg border border-agri-border bg-agri-ivory p-4">
-                  <Calendar
-                    minDate={new Date()}
-                    value={startDate ? new Date(`${startDate}T00:00:00`) : new Date()}
-                    onChange={(val) => {
-                      const picked = Array.isArray(val) ? val[0] : val;
-                      if (picked instanceof Date) {
-                        const iso = toDateInputValue(picked);
-                        setStartDate(iso);
-                        if (!endDate || endDate < iso) {
-                          setEndDate(iso);
-                        }
-                      }
-                    }}
-                    tileDisabled={({ date, view }) =>
-                      view === "month" && isDateBlocked(date)
-                    }
-                    className="!w-full !border-0 !bg-transparent !font-sans"
-                  />
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-agri-muted">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-agri-forest" />
-                    Selected Start
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-gray-300" />
-                    Unavailable / Booked
-                  </span>
-                </div>
+                <h1 className="mt-2 font-display text-2xl font-extrabold text-agri-ink">
+                  Book {equipment.name}
+                </h1>
+                <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-agri-muted">
+                  <MapPin className="h-4 w-4 text-agri-olive" />
+                  {equipment.locationLabel}
+                </p>
               </div>
 
-              {blocks.length > 0 ? (
-                <div className="rounded-xl border border-agri-border bg-white p-5 shadow-subtle">
-                  <h2 className="flex items-center gap-2 font-display text-base font-bold text-agri-ink">
-                    <CalendarIcon className="h-4 w-4 text-agri-secondary" />
-                    Existing Booked & Blocked Ranges
+              {/* Step 1: Select Rental Model */}
+              <section className="rounded-xl border border-agri-border-strong bg-white p-6 shadow-subtle">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-agri-forest text-xs font-bold text-white">
+                    1
+                  </span>
+                  <h2 className="font-display text-base font-bold text-agri-ink">
+                    Select Rental Model
                   </h2>
-                  <ul className="mt-3 space-y-2">
-                    {blocks.map((b) => (
-                      <li
-                        key={b.availabilityBlockId}
-                        className="flex items-center justify-between rounded-md bg-agri-ivory px-3 py-2 text-xs"
-                      >
-                        <span>
-                          {new Date(b.startAt).toLocaleDateString()} &rarr;{" "}
-                          {new Date(b.endAt).toLocaleDateString()}
-                        </span>
-                        <Badge variant="unavailable">{b.blockType}</Badge>
-                      </li>
-                    ))}
-                  </ul>
                 </div>
-              ) : null}
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {supportsHourly ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRentalType("hourly");
+                        setConflictError(null);
+                      }}
+                      className={`flex flex-col items-start rounded-lg border p-4 text-left transition-all ${
+                        rentalType === "hourly"
+                          ? "border-agri-forest bg-agri-forest/5 ring-1 ring-agri-forest"
+                          : "border-agri-border bg-agri-ivory hover:bg-white"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-bold text-agri-ink">
+                          <Clock className="h-4 w-4 text-agri-forest" />
+                          Hourly Rental
+                        </span>
+                        <span className="font-display text-base font-extrabold text-agri-forest">
+                          {formatCurrencyINR(hourlyRate)}/hr
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-agri-muted">
+                        Book specific time slots ({equipment.operatingHoursStart || "06:00"} &ndash;{" "}
+                        {equipment.operatingHoursEnd || "20:00"})
+                      </p>
+                    </button>
+                  ) : null}
+
+                  {supportsDaily ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRentalType("daily");
+                        setConflictError(null);
+                      }}
+                      className={`flex flex-col items-start rounded-lg border p-4 text-left transition-all ${
+                        rentalType === "daily"
+                          ? "border-agri-forest bg-agri-forest/5 ring-1 ring-agri-forest"
+                          : "border-agri-border bg-agri-ivory hover:bg-white"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-bold text-agri-ink">
+                          <CalendarIcon className="h-4 w-4 text-agri-forest" />
+                          Daily Rental
+                        </span>
+                        <span className="font-display text-base font-extrabold text-agri-forest">
+                          {formatCurrencyINR(dailyRate)}/day
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-agri-muted">
+                        Full-day booking (Min {equipment.minimumRentalDays ?? 1} day)
+                      </p>
+                    </button>
+                  ) : null}
+                </div>
+              </section>
+
+              {/* Step 2: Select Date & Duration */}
+              <section className="rounded-xl border border-agri-border-strong bg-white p-6 shadow-subtle">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-agri-forest text-xs font-bold text-white">
+                    2
+                  </span>
+                  <h2 className="font-display text-base font-bold text-agri-ink">
+                    {rentalType === "hourly"
+                      ? "Select Date & Duration (Hours)"
+                      : "Select Start & End Dates"}
+                  </h2>
+                </div>
+
+                {rentalType === "hourly" ? (
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="bk-hourly-date"
+                        className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                      >
+                        Rental Date
+                      </label>
+                      <input
+                        id="bk-hourly-date"
+                        type="date"
+                        min={todayStr}
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="bk-duration-hours"
+                        className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                      >
+                        Duration (Hours)
+                      </label>
+                      <input
+                        id="bk-duration-hours"
+                        type="number"
+                        min={equipment.minimumRentalHours ?? 1}
+                        max={equipment.maximumRentalHours ?? 12}
+                        value={durationHours}
+                        onChange={(e) =>
+                          setDurationHours(Math.max(1, Number(e.target.value) || 1))
+                        }
+                        className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="bk-start"
+                          className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                        >
+                          Start Date
+                        </label>
+                        <input
+                          id="bk-start"
+                          type="date"
+                          min={todayStr}
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="bk-end"
+                          className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
+                        >
+                          End Date
+                        </label>
+                        <input
+                          id="bk-end"
+                          type="date"
+                          min={startDate || todayStr}
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-lg border border-agri-border bg-agri-ivory p-4">
+                      <Calendar
+                        minDate={new Date()}
+                        value={
+                          startDate ? new Date(`${startDate}T00:00:00`) : new Date()
+                        }
+                        onChange={(val) => {
+                          const picked = Array.isArray(val) ? val[0] : val;
+                          if (picked instanceof Date) {
+                            const iso = toDateInputValue(picked);
+                            setStartDate(iso);
+                            if (!endDate || endDate < iso) {
+                              setEndDate(iso);
+                            }
+                          }
+                        }}
+                        tileDisabled={({ date, view }) =>
+                          view === "month" && isDateBlocked(date)
+                        }
+                        className="!w-full !border-0 !bg-transparent !font-sans"
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Step 3: Select Available Time Slot (Hourly) or Availability Status (Daily) */}
+              <section className="rounded-xl border border-agri-border-strong bg-white p-6 shadow-subtle">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-agri-forest text-xs font-bold text-white">
+                    3
+                  </span>
+                  <h2 className="font-display text-base font-bold text-agri-ink">
+                    {rentalType === "hourly"
+                      ? "Select Available Time Slot"
+                      : "Availability Check"}
+                  </h2>
+                </div>
+
+                {rentalType === "hourly" ? (
+                  <div className="mt-4">
+                    {slotsLoading ? (
+                      <p className="text-sm text-agri-muted">
+                        Checking live slot availability...
+                      </p>
+                    ) : slotsError ? (
+                      <div className="rounded-md border border-[#a8322d]/30 bg-red-50 p-3 text-xs text-[#a8322d]">
+                        {slotsError}
+                      </div>
+                    ) : allSlots.length === 0 ? (
+                      <p className="text-sm text-agri-muted">
+                        No time slots available for {startDate} with a{" "}
+                        {durationHours}-hour duration. Try another date or shorter
+                        duration.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                        {allSlots.map((slot) => {
+                          const isSelected =
+                            selectedSlot?.startAt === slot.startAt &&
+                            selectedSlot?.endAt === slot.endAt;
+                          return (
+                            <button
+                              key={`${slot.startAt}-${slot.endAt}`}
+                              type="button"
+                              disabled={!slot.available}
+                              onClick={() => {
+                                setSelectedSlot(slot);
+                                setConflictError(null);
+                              }}
+                              title={slot.reason || undefined}
+                              className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left text-xs transition-all ${
+                                !slot.available
+                                  ? "cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400 line-through"
+                                  : isSelected
+                                    ? "border-agri-forest bg-agri-forest text-white shadow-subtle"
+                                    : "border-agri-border bg-agri-ivory text-agri-ink hover:border-agri-forest hover:bg-white"
+                              }`}
+                            >
+                              <span className="font-semibold">
+                                {slot.startTime} &ndash; {slot.endTime}
+                              </span>
+                              {!slot.available ? (
+                                <span className="mt-0.5 text-[10px] no-underline">
+                                  {slot.reason || "Booked / Blocked"}
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-4">
+                    {hasDailyOverlap ? (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-md border border-[#a8322d]/30 bg-red-50 p-3 text-xs font-medium text-[#a8322d]"
+                      >
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>
+                          Selected dates overlap with an existing reservation or
+                          maintenance block.
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        <span>
+                          {rentalDays} day(s) selected ({startDate} &rarr; {endDate})
+                          are available for booking.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
             </div>
 
-            {/* Right: Booking Form & Cost Breakdown */}
+            {/* Right Column: Steps 4 & 5 (Price Breakdown & Confirm) */}
             <div className="lg:col-span-5">
               <div className="sticky top-24 rounded-xl border border-agri-border-strong bg-white p-6 shadow-card">
-                <h2 className="flex items-center gap-2 font-display text-lg font-bold text-agri-ink">
-                  <Receipt className="h-5 w-5 text-agri-forest" />
-                  Booking Summary
-                </h2>
-
-                <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="bk-start"
-                      className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
-                    >
-                      Start Date
-                    </label>
-                    <input
-                      id="bk-start"
-                      type="date"
-                      min={todayStr}
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="bk-end"
-                      className="mb-1 block text-xs font-semibold uppercase tracking-wider text-agri-secondary"
-                    >
-                      End Date
-                    </label>
-                    <input
-                      id="bk-end"
-                      type="date"
-                      min={startDate || todayStr}
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      className="h-10 w-full rounded-md border border-agri-border bg-agri-ivory px-3 text-sm"
-                    />
-                  </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-agri-forest text-xs font-bold text-white">
+                    4
+                  </span>
+                  <h2 className="flex items-center gap-2 font-display text-lg font-bold text-agri-ink">
+                    <Receipt className="h-5 w-5 text-agri-forest" />
+                    Price Breakdown & Confirm
+                  </h2>
                 </div>
 
                 {addresses.length > 0 ? (
@@ -416,17 +798,26 @@ export default function Booking() {
                   />
                 </div>
 
-                {(hasOverlap || durationViolation) ? (
+                {durationViolation ? (
                   <div
                     role="alert"
                     className="mt-4 flex items-start gap-2 rounded-md border border-[#a8322d]/30 bg-red-50 p-3 text-xs font-medium text-[#a8322d]"
                   >
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>
-                      {hasOverlap
-                        ? "Selected dates overlap with an existing reservation or block."
-                        : durationViolation}
-                    </span>
+                    <span>{durationViolation}</span>
+                  </div>
+                ) : null}
+
+                {conflictError ? (
+                  <div
+                    role="alert"
+                    className="mt-4 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-bold">Slot Conflict Detected (409)</p>
+                      <p className="mt-0.5">{conflictError}</p>
+                    </div>
                   </div>
                 ) : null}
 
@@ -439,20 +830,40 @@ export default function Booking() {
                   </div>
                 ) : null}
 
-                {/* Deterministic Pricing Breakdown */}
+                {/* Real-time Deterministic Pricing Breakdown */}
                 <div className="mt-5 space-y-2.5 border-t border-agri-border pt-4 text-sm">
                   <div className="flex justify-between text-agri-muted">
                     <span>
-                      Base rental ({Math.max(0, rentalDays)} day(s) &times;{" "}
-                      {formatCurrencyINR(equipment.rentalPrice)})
+                      {rentalType === "hourly"
+                        ? `Base rental (${durationHours} hr(s) × ${formatCurrencyINR(hourlyRate)})`
+                        : `Base rental (${Math.max(0, rentalDays)} day(s) × ${formatCurrencyINR(dailyRate)})`}
                     </span>
                     <span className="font-medium text-agri-ink">
                       {pricingLoading
                         ? "..."
                         : formatCurrencyINR(
-                            pricing?.baseRentalAmount ??
-                              equipment.rentalPrice * Math.max(0, rentalDays)
+                            pricing?.baseRentalAmount ?? fallbackBase
                           )}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between text-agri-muted">
+                    <span>Transport</span>
+                    <span className="font-medium text-agri-ink">
+                      {equipment.transportationIncluded
+                        ? "Included"
+                        : formatCurrencyINR(
+                            pricing?.transportationCharge ?? fallbackTransport
+                          )}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between text-agri-muted">
+                    <span>Fuel</span>
+                    <span className="font-medium text-agri-ink">
+                      {equipment.fuelIncluded
+                        ? "Included"
+                        : formatCurrencyINR(pricing?.fuelCharge ?? fallbackFuel)}
                     </span>
                   </div>
 
@@ -495,24 +906,29 @@ export default function Booking() {
                       )}
                     </span>
                   </div>
+
+                  <p className="flex items-start gap-1.5 rounded-md bg-agri-ivory p-2.5 text-[11px] text-agri-muted">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-agri-olive" />
+                    <span>
+                      Calculated deterministically from owner-listed rates and
+                      configured tax policy. Security deposit is refundable upon
+                      safe equipment return.
+                    </span>
+                  </p>
                 </div>
 
+                {/* Step 5: Confirm Booking */}
                 <Button
                   size="lg"
                   className="mt-6 w-full"
-                  disabled={
-                    submitting ||
-                    hasOverlap ||
-                    Boolean(durationViolation) ||
-                    rentalDays <= 0
-                  }
+                  disabled={!canConfirm}
                   onClick={handleConfirmBooking}
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   {submitting
                     ? "Submitting Booking..."
                     : isAuthenticated
-                      ? "Confirm Booking Request"
+                      ? "5. Confirm Booking Request"
                       : "Sign In to Book"}
                 </Button>
               </div>

@@ -92,6 +92,7 @@ httpClient.interceptors.response.use(
       error.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
+      !originalRequest.signal?.aborted &&
       !isAuthEndpoint
     ) {
       originalRequest._retry = true;
@@ -112,6 +113,14 @@ export function unwrapEnvelope<T>(payload: unknown): T {
     return (payload as { data: T }).data;
   }
   return payload as T;
+}
+
+// Check whether an error was caused by an AbortSignal cancellation.
+export function isRequestCancelled(err: unknown): boolean {
+  if (axios.isCancel(err)) return true;
+  if (axios.isAxiosError(err) && err.code === "ERR_CANCELED") return true;
+  if (err instanceof Error && err.name === "AbortError") return true;
+  return false;
 }
 
 // Extract a human-readable error message from an Axios or API error response.

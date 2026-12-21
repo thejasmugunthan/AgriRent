@@ -6,12 +6,17 @@ from decimal import Decimal
 import math
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.engines.pricing import PricingBreakdown, calculate_rental_cost, derive_rental_days
+from app.engines.pricing import (
+    PricingBreakdown,
+    calculate_rental_cost,
+    derive_rental_days,
+    derive_rental_hours,
+)
 from app.engines.tables import (
     Address,
     Booking,
@@ -83,10 +88,21 @@ class RecommendationRequest(StrictCamelModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     rental_days: int | None = Field(default=None, ge=1, le=365)
+    rental_hours: int | None = Field(default=None, ge=1, le=240)
+    rental_model: Literal["HOURLY", "DAILY", "BOTH"] | None = None
+    driver_required: bool | None = None
     max_price_per_day: Decimal | None = Field(default=None, gt=Decimal("0.00"))
+    max_price_per_hour: Decimal | None = Field(default=None, gt=Decimal("0.00"))
     include_unavailable_alternatives: bool = True
     allow_out_of_state: bool = False
     limit: int = Field(default=20, ge=1, le=50)
+
+    @field_validator("rental_model", mode="before")
+    @classmethod
+    def _normalize_rental_model(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip().upper()
+        return v
 
     @model_validator(mode="after")
     # Validate paired date range and coordinate fields on recommendation requests.
@@ -132,10 +148,20 @@ class RecommendedEquipmentItem(CamelModel):
     brand: str | None = None
     model: str | None = None
     condition: str
+    rental_model: str = "DAILY"
     rental_price_per_day: Decimal
+    rental_price_per_hour: Decimal | None = None
     security_deposit: Decimal
     minimum_rental_days: int
     maximum_rental_days: int | None = None
+    minimum_rental_hours: int = 1
+    maximum_rental_hours: int | None = None
+    driver_included: bool = False
+    fuel_included: bool = False
+    transportation_included: bool = False
+    service_area: str | None = None
+    operating_hours_start: str | None = None
+    operating_hours_end: str | None = None
     district_name: str
     state_code: str
     state_name: str
@@ -198,6 +224,11 @@ def recommend_equipment(
     effective_rental_days = (
         derive_rental_days(rental_days=req.rental_days, start_at=start_utc, end_at=end_utc)
         if (dates_specified or req.rental_days is not None)
+        else 1
+    )
+    effective_rental_hours = (
+        derive_rental_hours(rental_hours=req.rental_hours, start_at=start_utc, end_at=end_utc)
+        if (dates_specified or req.rental_hours is not None)
         else 1
     )
     if not dates_specified:
@@ -470,32 +501,77 @@ def recommend_equipment(
         f"4. Applied listing eligibility gate (PUBLISHED + IsVerified=1): {len(candidate_rows)} candidate(s)"
     )
 
-    # ── Step 5: Rental Duration Bounds Check ──────────────────────────────────
+    # ── Step 5: Rental Model, Driver & Duration Bounds Check ──────────────────
     duration_eligible_rows = []
     duration_excluded_count = 0
+    rental_model_excluded_count = 0
+    driver_excluded_count = 0
     for row in candidate_rows:
         equip: Equipment = row[0]
-        if effective_rental_days < equip.MinimumRentalDays:
-            duration_excluded_count += 1
+        eq_model = (getattr(equip, "RentalModel", None) or "DAILY").upper()
+        eq_hourly_rate = getattr(equip, "RentalPricePerHour", None)
+        eq_driver = bool(getattr(equip, "DriverIncluded", False))
+
+        if req.rental_model == "HOURLY":
+            if eq_model not in {"HOURLY", "BOTH"} or eq_hourly_rate is None or eq_hourly_rate <= 0:
+                rental_model_excluded_count += 1
+                continue
+        elif req.rental_model == "DAILY":
+            if eq_model not in {"DAILY", "BOTH"}:
+                rental_model_excluded_count += 1
+                continue
+
+        if req.driver_required is True and not eq_driver:
+            driver_excluded_count += 1
             continue
-        if equip.MaximumRentalDays is not None and effective_rental_days > equip.MaximumRentalDays:
-            duration_excluded_count += 1
+        if req.driver_required is False and eq_driver:
+            driver_excluded_count += 1
             continue
+
+        use_hourly_bounds = req.rental_model == "HOURLY" or (
+            req.rental_hours is not None and req.rental_days is None and eq_model in {"HOURLY", "BOTH"}
+        )
+        if use_hourly_bounds:
+            if req.rental_hours is not None or dates_specified:
+                min_h = int(getattr(equip, "MinimumRentalHours", 1) or 1)
+                max_h = getattr(equip, "MaximumRentalHours", None)
+                if effective_rental_hours < min_h:
+                    duration_excluded_count += 1
+                    continue
+                if max_h is not None and effective_rental_hours > int(max_h):
+                    duration_excluded_count += 1
+                    continue
+        else:
+            if req.rental_days is not None or dates_specified:
+                if effective_rental_days < equip.MinimumRentalDays:
+                    duration_excluded_count += 1
+                    continue
+                if equip.MaximumRentalDays is not None and effective_rental_days > equip.MaximumRentalDays:
+                    duration_excluded_count += 1
+                    continue
         duration_eligible_rows.append(row)
 
+    if rental_model_excluded_count > 0:
+        limitations.append(
+            f"Excluded {rental_model_excluded_count} listing(s) not supporting rentalModel={req.rental_model}."
+        )
+    if driver_excluded_count > 0:
+        limitations.append(
+            f"Excluded {driver_excluded_count} listing(s) not matching driverRequired={req.driver_required}."
+        )
     if duration_excluded_count > 0:
         limitations.append(
-            f"Excluded {duration_excluded_count} listing(s) whose minimum/maximum rental days "
-            f"do not cover {effective_rental_days} day(s)."
+            f"Excluded {duration_excluded_count} listing(s) outside minimum/maximum rental duration bounds."
         )
-    pipeline_steps.append("5. Verified MinimumRentalDays and MaximumRentalDays bounds")
+    pipeline_steps.append("5. Verified rental model, driver availability, and duration bounds")
 
     candidate_ids = [row[0].EquipmentId for row in duration_eligible_rows]
 
     # ── Step 6: Availability Conflict Filter (Bookings + AvailabilityBlocks) ──
     conflict_reasons_by_eq: dict[int, str] = {}
     if candidate_ids:
-        window_start = start_utc or datetime.now(timezone.utc).replace(tzinfo=None)
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        window_start = start_utc or now_utc
         window_end = end_utc or window_start
 
         block_stmt = select(EquipmentAvailabilityBlock).where(
@@ -504,6 +580,11 @@ def recommend_equipment(
         booking_stmt = select(Booking).where(
             Booking.EquipmentId.in_(candidate_ids),
             Booking.Status.in_(BLOCKING_BOOKING_STATUSES),
+            or_(
+                Booking.Status != "PENDING",
+                Booking.HoldExpiresAt.is_(None),
+                Booking.HoldExpiresAt > now_utc,
+            ),
         )
 
         if dates_specified:
@@ -527,7 +608,6 @@ def recommend_equipment(
                 )
             )
             booking_stmt = booking_stmt.where(
-                Booking.Status == "ONGOING",
                 Booking.StartAt <= window_start,
                 Booking.EndAt >= window_start,
             )
@@ -618,13 +698,34 @@ def recommend_equipment(
             )
 
         # Step 8: Budget & Deterministic Cost Alignment
+        eq_model = (getattr(equip, "RentalModel", None) or "DAILY").upper()
+        eq_hourly_rate = getattr(equip, "RentalPricePerHour", None)
+        eq_driver = bool(getattr(equip, "DriverIncluded", False))
+
+        if req.max_price_per_hour is not None:
+            if eq_hourly_rate is None or eq_hourly_rate > req.max_price_per_hour:
+                over_budget_count += 1
+                continue
         if req.max_price_per_day is not None and equip.RentalPricePerDay > req.max_price_per_day:
             over_budget_count += 1
             continue
 
+        use_hourly_pricing = (
+            (req.rental_model == "HOURLY" or (req.rental_hours is not None and req.rental_days is None))
+            and eq_model in {"HOURLY", "BOTH"}
+            and eq_hourly_rate is not None
+            and eq_hourly_rate > 0
+        )
         pricing_summary = calculate_rental_cost(
             rental_price_per_day=equip.RentalPricePerDay,
             rental_days=effective_rental_days,
+            rental_type="hourly" if use_hourly_pricing else "daily",
+            hourly_rate=eq_hourly_rate if use_hourly_pricing else None,
+            rental_hours=effective_rental_hours if use_hourly_pricing else None,
+            driver_included=eq_driver,
+            transportation_charge=Decimal(str(getattr(equip, "TransportationCharge", Decimal("0.00")) or Decimal("0.00"))),
+            fuel_charge=Decimal(str(getattr(equip, "FuelCharge", Decimal("0.00")) or Decimal("0.00"))),
+            additional_charges=Decimal(str(getattr(equip, "AdditionalHourlyCharge", Decimal("0.00")) or Decimal("0.00"))) if use_hourly_pricing else Decimal("0.00"),
             security_deposit=equip.SecurityDeposit,
             price_source="DATABASE_LISTING",
             settings=cfg,
@@ -656,7 +757,10 @@ def recommend_equipment(
             decay = max(0.0, 1.0 - (distance_km / search_radius_km))
             proximity_score = min(30, int(round(proximity_score * 0.6 + decay * 12)))
 
-        if req.max_price_per_day is not None and req.max_price_per_day > 0:
+        if req.max_price_per_hour is not None and eq_hourly_rate is not None and req.max_price_per_hour > 0:
+            ratio = float(eq_hourly_rate / req.max_price_per_hour)
+            budget_fit_score = max(3, min(15, int(round((1.2 - ratio) * 15))))
+        elif req.max_price_per_day is not None and req.max_price_per_day > 0:
             ratio = float(equip.RentalPricePerDay / req.max_price_per_day)
             budget_fit_score = max(3, min(15, int(round((1.2 - ratio) * 15))))
         else:
@@ -718,12 +822,18 @@ def recommend_equipment(
         else:
             reasons.append(f"Located in {district_name}, {state_code}.")
 
-        if req.max_price_per_day is not None:
+        if req.max_price_per_hour is not None and eq_hourly_rate is not None:
+            reasons.append(
+                f"Owner hourly rate INR {eq_hourly_rate}/hr is within budget of INR {req.max_price_per_hour}/hr."
+            )
+        elif req.max_price_per_day is not None:
             reasons.append(
                 f"Owner daily rate INR {equip.RentalPricePerDay}/day is within budget of INR {req.max_price_per_day}/day."
             )
+        elif use_hourly_pricing and eq_hourly_rate is not None:
+            reasons.append(f"Owner-listed hourly rate is INR {eq_hourly_rate}/hr ({'with driver' if eq_driver else 'without driver'}).")
         else:
-            reasons.append(f"Owner-listed daily rate is INR {equip.RentalPricePerDay}/day.")
+            reasons.append(f"Owner-listed daily rate is INR {equip.RentalPricePerDay}/day ({'with driver' if eq_driver else 'without driver'}).")
 
         if conflict_reason is not None:
             reasons.append(f"Not bookable: {conflict_reason}.")
@@ -744,10 +854,20 @@ def recommend_equipment(
             brand=equip.Brand,
             model=equip.Model,
             condition=equip.Condition,
+            rental_model=eq_model,
             rental_price_per_day=equip.RentalPricePerDay,
+            rental_price_per_hour=eq_hourly_rate,
             security_deposit=equip.SecurityDeposit,
             minimum_rental_days=equip.MinimumRentalDays,
             maximum_rental_days=equip.MaximumRentalDays,
+            minimum_rental_hours=int(getattr(equip, "MinimumRentalHours", 1) or 1),
+            maximum_rental_hours=getattr(equip, "MaximumRentalHours", None),
+            driver_included=eq_driver,
+            fuel_included=bool(getattr(equip, "FuelIncluded", False)),
+            transportation_included=bool(getattr(equip, "TransportationIncluded", False)),
+            service_area=getattr(equip, "ServiceArea", None),
+            operating_hours_start=getattr(equip, "OperatingHoursStart", None),
+            operating_hours_end=getattr(equip, "OperatingHoursEnd", None),
             district_name=district_name,
             state_code=state_code,
             state_name=state_name,
@@ -771,8 +891,14 @@ def recommend_equipment(
             recommendations.append(item)
 
     if over_budget_count > 0:
+        if req.max_price_per_hour is not None and req.max_price_per_day is not None:
+            budget_label = f"maxPricePerHour={req.max_price_per_hour} / maxPricePerDay={req.max_price_per_day}"
+        elif req.max_price_per_hour is not None:
+            budget_label = f"maxPricePerHour={req.max_price_per_hour}"
+        else:
+            budget_label = f"maxPricePerDay={req.max_price_per_day}"
         limitations.append(
-            f"Filtered out {over_budget_count} listing(s) exceeding maxPricePerDay={req.max_price_per_day}."
+            f"Filtered out {over_budget_count} listing(s) exceeding {budget_label}."
         )
 
     # Build deterministic sort tuple prioritizing score, category priority, distance, and price.

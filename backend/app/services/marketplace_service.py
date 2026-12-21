@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+import logging
 import math
 import re
+import time as time_mod
 from typing import Any
 import uuid
 
@@ -45,6 +48,7 @@ from app.schemas.marketplace import (
     EquipmentImageItem,
     EquipmentListData,
     EquipmentListItem,
+    EquipmentSlotAvailabilityData,
     EquipmentUpdateRequest,
     FeaturedReviewItem,
     FeaturedReviewsData,
@@ -56,6 +60,7 @@ from app.schemas.marketplace import (
 
 BLOCKING_BOOKING_STATUSES = ("PENDING", "CONFIRMED", "ONGOING", "DISPUTED")
 ACTIVE_RENTAL_STATUSES = ("PENDING", "CONFIRMED", "ONGOING")
+logger = logging.getLogger(__name__)
 
 
 # Return naive UTC datetime rounded to whole seconds for SQL Server DATETIME2(0).
@@ -193,6 +198,21 @@ def _build_equipment_list_item(row: dict[str, Any]) -> EquipmentListItem:
         SecurityDeposit=float(eq.security_deposit),
         MinimumRentalDays=eq.minimum_rental_days,
         MaximumRentalDays=eq.maximum_rental_days,
+        RentalModel=(eq.rental_model or "DAILY"),  # type: ignore[arg-type]
+        RentalPricePerHour=float(eq.rental_price_per_hour) if eq.rental_price_per_hour is not None else None,
+        MinimumRentalHours=int(eq.minimum_rental_hours or 1),
+        MaximumRentalHours=eq.maximum_rental_hours,
+        DriverIncluded=bool(eq.driver_included),
+        FuelIncluded=bool(eq.fuel_included),
+        TransportationIncluded=bool(eq.transportation_included),
+        AdditionalHourlyCharge=float(eq.additional_hourly_charge or 0),
+        TransportationCharge=float(eq.transportation_charge or 0),
+        FuelCharge=float(eq.fuel_charge or 0),
+        ServiceArea=eq.service_area,
+        OperatingHoursStart=eq.operating_hours_start,
+        OperatingHoursEnd=eq.operating_hours_end,
+        AvailableWeekdays=eq.available_weekdays,
+        BookingNoticeHours=int(eq.booking_notice_hours or 0),
         Status=eq.status,
         IsAvailable=eq.status == "PUBLISHED",
         ImageUrl=row.get("image_url"),
@@ -370,83 +390,49 @@ class MarketplaceService:
         return _build_equipment_detail(row)
 
     @staticmethod
-    # List all equipment owned by the authenticated owner with images and primary address.
+    # List equipment owned by the authenticated owner with pagination and duration logging.
     def list_owner_equipment(
         db: Session,
         owner_id: int,
         *,
         status: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
     ) -> OwnerEquipmentListData:
-        filters = [Equipment.owner_id == owner_id]
-        if status and status.strip():
-            filters.append(Equipment.status == status.strip().upper())
-
-        stmt = (
-            select(Equipment, EquipmentCategory, User, Address, District, State)
-            .join(EquipmentCategory, Equipment.category_id == EquipmentCategory.category_id)
-            .join(User, Equipment.owner_id == User.user_id)
-            .join(Address, Equipment.address_id == Address.address_id)
-            .join(District, Address.district_id == District.district_id)
-            .join(State, District.state_id == State.state_id)
-            .where(*filters)
-            .order_by(Equipment.created_at.desc(), Equipment.equipment_id.desc())
+        started_at = time_mod.perf_counter()
+        logger.info(
+            "list_owner_equipment start owner_id=%s status=%s page=%s page_size=%s",
+            owner_id,
+            status,
+            page,
+            page_size,
         )
-        rows = db.execute(stmt).all()
-        if not rows:
-            return OwnerEquipmentListData(items=[])
-
-        eq_ids = [row[0].equipment_id for row in rows]
-        images_by_eq: dict[int, list[EquipmentImage]] = {eid: [] for eid in eq_ids}
-        img_stmt = (
-            select(EquipmentImage)
-            .where(EquipmentImage.equipment_id.in_(eq_ids))
-            .order_by(
-                EquipmentImage.equipment_id.asc(),
-                EquipmentImage.is_primary.desc(),
-                EquipmentImage.display_order.asc(),
-                EquipmentImage.equipment_image_id.asc(),
-            )
+        rows, total_items = MarketplaceRepository.list_owner_equipment_paginated(
+            db,
+            owner_id,
+            status=status,
+            page=page,
+            page_size=page_size,
         )
-        for img in db.scalars(img_stmt).all():
-            images_by_eq.setdefault(img.equipment_id, []).append(img)
-
-        stats_stmt = (
-            select(
-                Review.equipment_id,
-                func.avg(cast(Review.rating, Float)).label("avg_rating"),
-                func.count(Review.review_id).label("review_count"),
-            )
-            .where(Review.equipment_id.in_(eq_ids), Review.is_visible == True)  # noqa: E712
-            .group_by(Review.equipment_id)
+        items = [_build_equipment_detail(row) for row in rows]
+        total_pages = math.ceil(total_items / page_size) if total_items > 0 else 0
+        pagination = PaginationMeta(
+            page=page,
+            pageSize=page_size,
+            totalItems=total_items,
+            totalPages=total_pages,
+            hasNextPage=page < total_pages,
+            hasPrevPage=page > 1 and total_pages > 0,
         )
-        stats: dict[int, tuple[float | None, int]] = {}
-        for eq_id, avg_val, count_val in db.execute(stats_stmt).all():
-            stats[int(eq_id)] = (
-                round(float(avg_val), 2) if avg_val is not None else None,
-                int(count_val or 0),
-            )
-
-        items: list[EquipmentDetail] = []
-        for eq, cat, owner, address, district, state in rows:
-            eq_images = images_by_eq.get(eq.equipment_id, [])
-            avg_rating, review_count = stats.get(eq.equipment_id, (None, 0))
-            items.append(
-                _build_equipment_detail(
-                    {
-                        "equipment": eq,
-                        "category": cat,
-                        "owner": owner,
-                        "address": address,
-                        "district": district,
-                        "state": state,
-                        "images": eq_images,
-                        "image_url": eq_images[0].image_url if eq_images else None,
-                        "average_rating": avg_rating,
-                        "review_count": review_count,
-                    }
-                )
-            )
-        return OwnerEquipmentListData(items=items)
+        elapsed_ms = (time_mod.perf_counter() - started_at) * 1000.0
+        logger.info(
+            "list_owner_equipment done owner_id=%s total_items=%s returned=%s duration_ms=%.2f",
+            owner_id,
+            total_items,
+            len(items),
+            elapsed_ms,
+        )
+        return OwnerEquipmentListData(items=items, pagination=pagination)
 
     @staticmethod
     # Resolve or create a core.Address record for a newly listed equipment item.
@@ -576,10 +562,25 @@ class MarketplaceService:
             model=payload.model,
             manufacturing_year=payload.manufacturing_year,
             condition=payload.condition,
-            rental_price_per_day=payload.rental_price_per_day,
+            rental_price_per_day=payload.rental_price_per_day if payload.rental_price_per_day is not None else Decimal("0.00"),
             security_deposit=payload.security_deposit,
             minimum_rental_days=payload.minimum_rental_days,
             maximum_rental_days=payload.maximum_rental_days,
+            rental_model=payload.rental_model,
+            rental_price_per_hour=payload.rental_price_per_hour,
+            minimum_rental_hours=payload.minimum_rental_hours,
+            maximum_rental_hours=payload.maximum_rental_hours,
+            driver_included=payload.driver_included,
+            fuel_included=payload.fuel_included,
+            transportation_included=payload.transportation_included,
+            additional_hourly_charge=payload.additional_hourly_charge,
+            transportation_charge=payload.transportation_charge,
+            fuel_charge=payload.fuel_charge,
+            service_area=payload.service_area,
+            operating_hours_start=payload.operating_hours_start,
+            operating_hours_end=payload.operating_hours_end,
+            available_weekdays=payload.available_weekdays,
+            booking_notice_hours=payload.booking_notice_hours,
             status=payload.status,
             is_verified=False,
             published_at=now if payload.status == "PUBLISHED" else None,
@@ -674,6 +675,58 @@ class MarketplaceService:
                 status_code=422,
             )
 
+        new_min_hours = (
+            payload.minimum_rental_hours if payload.minimum_rental_hours is not None else eq.minimum_rental_hours
+        )
+        new_max_hours = (
+            payload.maximum_rental_hours if payload.maximum_rental_hours is not None else eq.maximum_rental_hours
+        )
+        if new_max_hours is not None and new_max_hours < new_min_hours:
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="maximumRentalHours must be greater than or equal to minimumRentalHours.",
+                status_code=422,
+            )
+
+        effective_model = payload.rental_model if payload.rental_model is not None else (eq.rental_model or "DAILY")
+        effective_day_rate = (
+            payload.rental_price_per_day if payload.rental_price_per_day is not None else eq.rental_price_per_day
+        )
+        effective_hour_rate = (
+            payload.rental_price_per_hour if payload.rental_price_per_hour is not None else eq.rental_price_per_hour
+        )
+        if effective_model in ("HOURLY", "BOTH") and (effective_hour_rate is None or effective_hour_rate <= 0):
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="rentalPricePerHour must be greater than 0 when rentalModel is HOURLY or BOTH.",
+                status_code=422,
+            )
+        if effective_model in ("DAILY", "BOTH") and (effective_day_rate is None or effective_day_rate <= 0):
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="rentalPricePerDay must be greater than 0 when rentalModel is DAILY or BOTH.",
+                status_code=422,
+            )
+
+        effective_op_start = (
+            payload.operating_hours_start if payload.operating_hours_start is not None else eq.operating_hours_start
+        )
+        effective_op_end = (
+            payload.operating_hours_end if payload.operating_hours_end is not None else eq.operating_hours_end
+        )
+        if (effective_op_start is None) != (effective_op_end is None):
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="Both operatingHoursStart and operatingHoursEnd must be set together.",
+                status_code=422,
+            )
+        if effective_op_start is not None and effective_op_end is not None and effective_op_start >= effective_op_end:
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="operatingHoursStart must be strictly earlier than operatingHoursEnd.",
+                status_code=422,
+            )
+
         updates: dict[str, Any] = {}
         field_map = {
             "category_id": "category_id",
@@ -684,10 +737,25 @@ class MarketplaceService:
             "model": "model",
             "manufacturing_year": "manufacturing_year",
             "condition": "condition",
+            "rental_model": "rental_model",
             "rental_price_per_day": "rental_price_per_day",
+            "rental_price_per_hour": "rental_price_per_hour",
             "security_deposit": "security_deposit",
             "minimum_rental_days": "minimum_rental_days",
             "maximum_rental_days": "maximum_rental_days",
+            "minimum_rental_hours": "minimum_rental_hours",
+            "maximum_rental_hours": "maximum_rental_hours",
+            "driver_included": "driver_included",
+            "fuel_included": "fuel_included",
+            "transportation_included": "transportation_included",
+            "additional_hourly_charge": "additional_hourly_charge",
+            "transportation_charge": "transportation_charge",
+            "fuel_charge": "fuel_charge",
+            "service_area": "service_area",
+            "operating_hours_start": "operating_hours_start",
+            "operating_hours_end": "operating_hours_end",
+            "available_weekdays": "available_weekdays",
+            "booking_notice_hours": "booking_notice_hours",
             "status": "status",
         }
         for attr, col in field_map.items():
@@ -871,10 +939,20 @@ class MarketplaceService:
                 status_code=422,
             )
 
+        now = _utcnow_naive()
         block_filters = [EquipmentAvailabilityBlock.equipment_id == equipment_id]
         booking_filters = [
             Booking.equipment_id == equipment_id,
-            Booking.status.in_(BLOCKING_BOOKING_STATUSES),
+            or_(
+                Booking.status.in_(("CONFIRMED", "ONGOING", "DISPUTED")),
+                and_(
+                    Booking.status == "PENDING",
+                    or_(
+                        Booking.hold_expires_at.is_(None),
+                        Booking.hold_expires_at > now,
+                    ),
+                ),
+            ),
         ]
         if start_at is not None:
             block_filters.append(EquipmentAvailabilityBlock.end_at > start_at)
@@ -921,6 +999,201 @@ class MarketplaceService:
                 )
                 for bk in bookings
             ],
+        )
+
+    @staticmethod
+    # Return date/slot availability for an equipment listing (hourly or daily).
+    def get_equipment_slot_availability(
+        db: Session,
+        equipment_id: int,
+        target_date: date | str,
+        rental_type: str = "daily",
+        duration_hours: int | None = None,
+    ) -> EquipmentSlotAvailabilityData:
+        try:
+            from app.services.booking_service import BookingService
+
+            if hasattr(BookingService, "get_equipment_availability"):
+                result = BookingService.get_equipment_availability(
+                    db,
+                    equipment_id,
+                    target_date,
+                    rental_type,
+                    duration_hours,
+                )
+                if isinstance(result, EquipmentSlotAvailabilityData):
+                    return result
+                return EquipmentSlotAvailabilityData.model_validate(result)
+        except ImportError:
+            pass
+
+        eq = db.scalar(select(Equipment).where(Equipment.equipment_id == equipment_id))
+        if eq is None:
+            raise AppException(
+                code="EQUIPMENT_NOT_FOUND",
+                message=f"Equipment {equipment_id} was not found.",
+                status_code=404,
+            )
+
+        if isinstance(target_date, str):
+            try:
+                parsed_date = date.fromisoformat(target_date.strip())
+            except ValueError as exc:
+                raise AppException(
+                    code="VALIDATION_ERROR",
+                    message=f"Invalid date format: '{target_date}'",
+                    status_code=422,
+                ) from exc
+        else:
+            parsed_date = target_date
+
+        norm_type = rental_type.strip().lower() if isinstance(rental_type, str) else "daily"
+        if norm_type not in ("hourly", "daily"):
+            raise AppException(
+                code="VALIDATION_ERROR",
+                message="rentalType must be 'hourly' or 'daily'.",
+                status_code=422,
+            )
+
+        day_start = datetime.combine(parsed_date, time(0, 0, 0))
+        day_end = day_start + timedelta(days=1)
+        now = _utcnow_naive()
+
+        blocks = list(
+            db.scalars(
+                select(EquipmentAvailabilityBlock)
+                .where(
+                    EquipmentAvailabilityBlock.equipment_id == equipment_id,
+                    EquipmentAvailabilityBlock.end_at > day_start,
+                    EquipmentAvailabilityBlock.start_at < day_end,
+                )
+                .order_by(EquipmentAvailabilityBlock.start_at.asc())
+            ).all()
+        )
+        bookings = list(
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.equipment_id == equipment_id,
+                    or_(
+                        Booking.status.in_(("CONFIRMED", "ONGOING", "DISPUTED")),
+                        and_(
+                            Booking.status == "PENDING",
+                            or_(
+                                Booking.hold_expires_at.is_(None),
+                                Booking.hold_expires_at > now,
+                            ),
+                        ),
+                    ),
+                    Booking.end_at > day_start,
+                    Booking.start_at < day_end,
+                )
+                .order_by(Booking.start_at.asc())
+            ).all()
+        )
+
+        maintenance_blocks = [
+            {
+                "startAt": b.start_at.isoformat(),
+                "endAt": b.end_at.isoformat(),
+                "blockType": b.block_type,
+                "reason": b.reason,
+            }
+            for b in blocks
+        ]
+        booking_conflicts = [
+            {
+                "startAt": bk.start_at.isoformat(),
+                "endAt": bk.end_at.isoformat(),
+                "status": bk.status,
+            }
+            for bk in bookings
+        ]
+
+        op_start_str = eq.operating_hours_start or "06:00"
+        op_end_str = eq.operating_hours_end or "20:00"
+        op_start_h, op_start_m = (int(x) for x in op_start_str.split(":"))
+        op_end_h, op_end_m = (int(x) for x in op_end_str.split(":"))
+
+        available_slots: list[dict[str, Any]] = []
+        unavailable_slots: list[dict[str, Any]] = []
+
+        weekday_ok = True
+        if eq.available_weekdays:
+            allowed = {w.strip().upper()[:3] for w in eq.available_weekdays.split(",") if w.strip()}
+            day_abbr = parsed_date.strftime("%a").upper()[:3]
+            if allowed and day_abbr not in allowed:
+                weekday_ok = False
+
+        if norm_type == "hourly":
+            step_hours = max(1, int(duration_hours or eq.minimum_rental_hours or 1))
+            cursor = datetime.combine(parsed_date, time(op_start_h, op_start_m))
+            op_end_dt = datetime.combine(parsed_date, time(op_end_h, op_end_m))
+            notice_cutoff = now + timedelta(hours=int(eq.booking_notice_hours or 0))
+            while cursor + timedelta(hours=step_hours) <= op_end_dt:
+                slot_end = cursor + timedelta(hours=step_hours)
+                has_block = any(b.start_at < slot_end and b.end_at > cursor for b in blocks)
+                has_booking = any(bk.start_at < slot_end and bk.end_at > cursor for bk in bookings)
+                is_past_or_notice = cursor < notice_cutoff
+                slot_info = {
+                    "startAt": cursor.isoformat(),
+                    "endAt": slot_end.isoformat(),
+                    "label": f"{cursor.strftime('%H:%M')} - {slot_end.strftime('%H:%M')}",
+                }
+                if not weekday_ok or is_past_or_notice or has_block or has_booking:
+                    slot_info["reason"] = (
+                        "UNAVAILABLE_WEEKDAY"
+                        if not weekday_ok
+                        else "PAST_OR_NOTICE"
+                        if is_past_or_notice
+                        else "MAINTENANCE_BLOCK"
+                        if has_block
+                        else "BOOKED"
+                    )
+                    unavailable_slots.append(slot_info)
+                else:
+                    available_slots.append(slot_info)
+                cursor += timedelta(hours=1)
+            min_dur = int(eq.minimum_rental_hours or 1)
+            max_dur = eq.maximum_rental_hours
+        else:
+            has_block = len(blocks) > 0
+            has_booking = len(bookings) > 0
+            notice_cutoff = now + timedelta(hours=int(eq.booking_notice_hours or 0))
+            is_past_or_notice = day_start < notice_cutoff
+            day_slot = {
+                "startAt": day_start.isoformat(),
+                "endAt": day_end.isoformat(),
+                "label": parsed_date.isoformat(),
+            }
+            if not weekday_ok or is_past_or_notice or has_block or has_booking:
+                day_slot["reason"] = (
+                    "UNAVAILABLE_WEEKDAY"
+                    if not weekday_ok
+                    else "PAST_OR_NOTICE"
+                    if is_past_or_notice
+                    else "MAINTENANCE_BLOCK"
+                    if has_block
+                    else "BOOKED"
+                )
+                unavailable_slots.append(day_slot)
+            else:
+                available_slots.append(day_slot)
+            min_dur = int(eq.minimum_rental_days or 1)
+            max_dur = eq.maximum_rental_days
+
+        return EquipmentSlotAvailabilityData(
+            equipmentId=equipment_id,
+            date=parsed_date.isoformat(),
+            rentalType=norm_type,  # type: ignore[arg-type]
+            durationHours=duration_hours if norm_type == "hourly" else None,
+            operatingHours={"start": op_start_str, "end": op_end_str},
+            availableSlots=available_slots,
+            unavailableSlots=unavailable_slots,
+            maintenanceBlocks=maintenance_blocks,
+            bookingConflicts=booking_conflicts,
+            minimumDuration=min_dur,
+            maximumDuration=max_dur,
         )
 
     @staticmethod

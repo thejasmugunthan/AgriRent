@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -47,6 +47,8 @@ export const EquipmentMarketplace: React.FC = () => {
   );
   const [endDate, setEndDate] = useState(searchParams.get("endDate") || "");
   const [validationError, setValidationError] = useState("");
+  const [rentalModelFilter, setRentalModelFilter] = useState<"" | "HOURLY" | "DAILY">("");
+  const [driverFilter, setDriverFilter] = useState<"" | "WITH_DRIVER" | "WITHOUT_DRIVER">("");
 
   const [categories, setCategories] = useState<EquipmentCategory[]>([]);
   const [listings, setListings] = useState<EquipmentListing[]>([]);
@@ -120,9 +122,28 @@ export const EquipmentMarketplace: React.FC = () => {
     setLocation("");
     setStartDate("");
     setEndDate("");
+    setRentalModelFilter("");
+    setDriverFilter("");
     setValidationError("");
     setSearchParams({});
   };
+
+  const visibleListings = useMemo(() => {
+    return listings.filter((item) => {
+      if (rentalModelFilter) {
+        const model = item.rentalModel ?? "DAILY";
+        if (rentalModelFilter === "HOURLY" && model !== "HOURLY" && model !== "BOTH") {
+          return false;
+        }
+        if (rentalModelFilter === "DAILY" && model !== "DAILY" && model !== "BOTH") {
+          return false;
+        }
+      }
+      if (driverFilter === "WITH_DRIVER" && !item.driverIncluded) return false;
+      if (driverFilter === "WITHOUT_DRIVER" && item.driverIncluded) return false;
+      return true;
+    });
+  }, [listings, rentalModelFilter, driverFilter]);
 
   const toggleSave = (id: string) => {
     setSavedIds((prev) => {
@@ -267,6 +288,63 @@ export const EquipmentMarketplace: React.FC = () => {
             </div>
           </div>
 
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-agri-border pt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-agri-secondary">
+                Rental Mode:
+              </span>
+              {(
+                [
+                  { value: "", label: "All Modes" },
+                  { value: "HOURLY", label: "Hourly" },
+                  { value: "DAILY", label: "Daily" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setRentalModelFilter(opt.value)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    rentalModelFilter === opt.value
+                      ? "border-agri-forest bg-agri-forest text-white"
+                      : "border-agri-border bg-agri-ivory text-agri-ink hover:bg-agri-ivory-muted"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+
+              <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-agri-secondary">
+                Operator:
+              </span>
+              {(
+                [
+                  { value: "", label: "Any" },
+                  { value: "WITH_DRIVER", label: "With Driver" },
+                  { value: "WITHOUT_DRIVER", label: "Without Driver" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setDriverFilter(opt.value)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    driverFilter === opt.value
+                      ? "border-agri-forest bg-agri-forest text-white"
+                      : "border-agri-border bg-agri-ivory text-agri-ink hover:bg-agri-ivory-muted"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {!loading && !error ? (
+              <span className="text-xs font-medium text-agri-muted">
+                Showing {visibleListings.length} listing{visibleListings.length === 1 ? "" : "s"}
+              </span>
+            ) : null}
+          </div>
+
           {validationError ? (
             <p className="mt-3 text-xs font-medium text-[#a8322d]" role="alert">
               {validationError}
@@ -289,7 +367,7 @@ export const EquipmentMarketplace: React.FC = () => {
               secondaryLabel="Clear Filters"
               onSecondaryAction={clearFilters}
             />
-          ) : listings.length === 0 ? (
+          ) : visibleListings.length === 0 ? (
             <EmptyState
               icon={<Tractor className="h-6 w-6" />}
               title="No matching equipment found"
@@ -301,7 +379,7 @@ export const EquipmentMarketplace: React.FC = () => {
             />
           ) : (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              {listings.map((item) => (
+              {visibleListings.map((item) => (
                 <EquipmentCard
                   key={item.id}
                   equipment={item}

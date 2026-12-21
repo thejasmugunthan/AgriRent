@@ -226,14 +226,17 @@ export const PortalShell: React.FC<{
     <div className="min-h-screen bg-agri-ivory text-agri-ink">
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-agri-border bg-white lg:flex">
-          <div className="flex h-16 items-center border-b border-agri-border px-6">
+        <aside className="hidden h-screen sticky top-0 w-64 shrink-0 flex-col border-r border-agri-border bg-white lg:flex">
+          <div className="flex h-16 shrink-0 items-center border-b border-agri-border px-6">
             <Link to="/" aria-label="AgriRent Home">
               <BrandLogo variant="dark" />
             </Link>
           </div>
 
-          <nav className="flex-1 space-y-1 p-4" aria-label="Portal navigation">
+          <nav
+            className="flex-1 space-y-1 overflow-y-auto p-4"
+            aria-label="Portal navigation"
+          >
             {navItems.map((item) => {
               const active = location.pathname === item.path;
               return (
@@ -254,7 +257,7 @@ export const PortalShell: React.FC<{
             })}
           </nav>
 
-          <div className="space-y-1 border-t border-agri-border p-4">
+          <div className="shrink-0 space-y-1 border-t border-agri-border p-4">
             <button
               type="button"
               onClick={() => navigate("/profile")}
@@ -285,8 +288,8 @@ export const PortalShell: React.FC<{
               className="fixed inset-0 bg-black/40"
               onClick={() => setSidebarOpen(false)}
             />
-            <aside className="relative z-10 flex w-72 flex-col bg-white shadow-elevated">
-              <div className="flex h-16 items-center justify-between border-b border-agri-border px-5">
+            <aside className="relative z-10 flex h-full max-h-screen w-72 flex-col bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-elevated">
+              <div className="flex h-16 shrink-0 items-center justify-between border-b border-agri-border px-5">
                 <BrandLogo variant="dark" />
                 <button
                   type="button"
@@ -297,7 +300,7 @@ export const PortalShell: React.FC<{
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <nav className="flex-1 space-y-1 p-4">
+              <nav className="flex-1 space-y-1 overflow-y-auto p-4">
                 {navItems.map((item) => {
                   const active = location.pathname === item.path;
                   return (
@@ -320,7 +323,7 @@ export const PortalShell: React.FC<{
                   );
                 })}
               </nav>
-              <div className="space-y-1 border-t border-agri-border p-4">
+              <div className="shrink-0 space-y-1 border-t border-agri-border p-4">
                 <button
                   type="button"
                   onClick={() => {
@@ -345,12 +348,12 @@ export const PortalShell: React.FC<{
           </div>
         ) : null}
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
           <PortalNavbar
             role={effectiveRole}
             onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           />
-          <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
             <div className="mx-auto max-w-6xl">{children}</div>
           </main>
         </div>

@@ -19,7 +19,12 @@ class ParsedSearchFilters(CamelModel):
     state_code: str | None = None
     postal_code: str | None = None
     max_price_per_day: Decimal | None = Field(default=None, gt=0, le=Decimal("1000000"))
+    max_price_per_hour: Decimal | None = Field(default=None, gt=0, le=Decimal("1000000"))
     rental_days: int | None = Field(default=None, ge=1, le=365)
+    rental_hours: int | None = Field(default=None, ge=1, le=240)
+    rental_model_hint: Literal["HOURLY", "DAILY"] | None = None
+    driver_required: bool | None = None
+    time_of_day_hint: str | None = None
     unmapped_terms: list[str] = Field(default_factory=list)
     parser_mode: Literal["DETERMINISTIC_STRUCTURED"] = "DETERMINISTIC_STRUCTURED"
 
@@ -78,6 +83,8 @@ _CATEGORY_PATTERNS: tuple[tuple[str, str], ...] = (
 _CROP_PATTERNS: tuple[tuple[str, str], ...] = (
     ("paddy", "Paddy (Rice)"),
     ("rice", "Paddy (Rice)"),
+    ("ragi", "Ragi (Finger Millet)"),
+    ("finger millet", "Ragi (Finger Millet)"),
     ("wheat", "Wheat"),
     ("maize", "Maize"),
     ("corn", "Maize"),
@@ -92,6 +99,12 @@ _CROP_PATTERNS: tuple[tuple[str, str], ...] = (
     ("pigeon pea", "Pigeon Pea (Tur)"),
     ("tur", "Pigeon Pea (Tur)"),
     ("arhar", "Pigeon Pea (Tur)"),
+    ("black gram", "Pulses"),
+    ("green gram", "Pulses"),
+    ("moong", "Pulses"),
+    ("urad", "Pulses"),
+    ("pulses", "Pulses"),
+    ("pulse", "Pulses"),
     ("soybean", "Soybean"),
     ("soya", "Soybean"),
     ("groundnut", "Groundnut"),
@@ -100,9 +113,20 @@ _CROP_PATTERNS: tuple[tuple[str, str], ...] = (
     ("sugarcane", "Sugarcane"),
     ("sugar cane", "Sugarcane"),
     ("cotton", "Cotton"),
+    ("banana", "Banana"),
+    ("plantain", "Banana"),
+    ("coconut", "Coconut"),
+    ("arecanut", "Arecanut"),
+    ("areca nut", "Arecanut"),
+    ("turmeric", "Turmeric"),
     ("potato", "Potato"),
     ("onion", "Onion"),
     ("tomato", "Tomato"),
+    ("vegetables", "Vegetables"),
+    ("vegetable", "Vegetables"),
+    ("brinjal", "Vegetables"),
+    ("okra", "Vegetables"),
+    ("chilli", "Vegetables"),
     ("mango", "Mango"),
     ("grapes", "Grapes"),
     ("grape", "Grapes"),
@@ -224,13 +248,58 @@ _STATE_PATTERNS: tuple[tuple[str, str, str], ...] = (
 _PRICE_REGEX = re.compile(
     r"(?:under|below|less\s+than|max(?:imum)?|within|upto|up\s+to|budget|<=?)\s*"
     r"(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s*"
-    r"(?:/\s*day|per\s+day|a\s+day|daily)?",
+    r"(?P<unit>(?:/\s*day|per\s+day|a\s+day|daily|/\s*hours?|per\s+hour|an\s+hour|/\s*hrs?|hourly))?",
     re.IGNORECASE,
 )
 
 _PRICE_PER_DAY_REGEX = re.compile(
     r"(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s*(?:/\s*day|per\s+day|a\s+day|daily)",
     re.IGNORECASE,
+)
+
+_PRICE_PER_HOUR_REGEX = re.compile(
+    r"(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)\s*(?:/\s*hours?|per\s+hour|an\s+hour|/\s*hrs?|hourly)",
+    re.IGNORECASE,
+)
+
+_HOURS_REGEX = re.compile(
+    r"\b(\d{1,3})\s*(?:-|\s)?(?:hours?|hrs?|hr)\b",
+    re.IGNORECASE,
+)
+
+_WITHOUT_DRIVER_REGEX = re.compile(
+    r"\b(?:without\s+driver|no\s+driver|self[\s-]drive|without\s+operator|no\s+operator)\b",
+    re.IGNORECASE,
+)
+
+_WITH_DRIVER_REGEX = re.compile(
+    r"\b(?:with\s+driver|driver\s+included|with\s+operator|operator\s+included)\b",
+    re.IGNORECASE,
+)
+
+_HOURLY_HINT_REGEX = re.compile(
+    r"\b(?:hourly|per\s+hour|an\s+hour|/\s*hr|/\s*hour)\b",
+    re.IGNORECASE,
+)
+
+_DAILY_HINT_REGEX = re.compile(
+    r"\b(?:daily|per\s+day|a\s+day|/\s*day)\b",
+    re.IGNORECASE,
+)
+
+_TIME_OF_DAY_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("tomorrow morning", "tomorrow morning"),
+    ("tomorrow afternoon", "tomorrow afternoon"),
+    ("tomorrow evening", "tomorrow evening"),
+    ("today morning", "today morning"),
+    ("today afternoon", "today afternoon"),
+    ("today evening", "today evening"),
+    ("early morning", "early morning"),
+    ("morning", "morning"),
+    ("afternoon", "afternoon"),
+    ("evening", "evening"),
+    ("tomorrow", "tomorrow"),
+    ("today", "today"),
 )
 
 _DAYS_REGEX = re.compile(
@@ -247,7 +316,7 @@ _PINCODE_REGEX = re.compile(r"\b([1-9]\d{5})\b")
 
 _LOCATION_PREP_REGEX = re.compile(
     r"\b(?:near|in|around|at|from)\s+([A-Za-z][A-Za-z\s]{1,40}?)"
-    r"(?=\s+(?:under|below|less|max|within|upto|up\s+to|budget|for|per|daily|with|<=|\d)|$|[,.?!])",
+    r"(?=\s+(?:under|below|less|max|within|upto|up\s+to|budget|for|per|daily|hourly|with|without|tomorrow|today|morning|afternoon|evening|<=|\d)|$|[,.?!])",
     re.IGNORECASE,
 )
 
@@ -309,14 +378,6 @@ def parse_natural_language_query(query: str) -> ParsedSearchFilters:
             operation_keyword = op_code
             break
 
-    max_price_per_day: Decimal | None = None
-    price_match = _PRICE_REGEX.search(cleaned) or _PRICE_PER_DAY_REGEX.search(cleaned)
-    if price_match:
-        raw_amount = price_match.group(1).replace(",", "")
-        parsed_price = Decimal(raw_amount)
-        if parsed_price > 0:
-            max_price_per_day = parsed_price
-
     rental_days: int | None = None
     days_match = _DAYS_REGEX.search(cleaned)
     if days_match:
@@ -327,6 +388,64 @@ def parse_natural_language_query(query: str) -> ParsedSearchFilters:
             rental_days = int(weeks_match.group(1)) * 7
         elif re.search(r"\bfor\s+a\s+day\b", text_lower):
             rental_days = 1
+
+    rental_hours: int | None = None
+    hours_match = _HOURS_REGEX.search(cleaned)
+    if hours_match:
+        parsed_hours = int(hours_match.group(1))
+        if 1 <= parsed_hours <= 240:
+            rental_hours = parsed_hours
+
+    rental_model_hint: Literal["HOURLY", "DAILY"] | None = None
+    if _HOURLY_HINT_REGEX.search(cleaned) or rental_hours is not None:
+        rental_model_hint = "HOURLY"
+    elif _DAILY_HINT_REGEX.search(cleaned) or rental_days is not None:
+        rental_model_hint = "DAILY"
+
+    driver_required: bool | None = None
+    if _WITHOUT_DRIVER_REGEX.search(cleaned):
+        driver_required = False
+    elif _WITH_DRIVER_REGEX.search(cleaned):
+        driver_required = True
+
+    time_of_day_hint: str | None = None
+    for phrase, canonical_tod in _TIME_OF_DAY_PATTERNS:
+        if re.search(rf"\b{re.escape(phrase)}\b", text_lower):
+            time_of_day_hint = canonical_tod
+            break
+
+    max_price_per_day: Decimal | None = None
+    max_price_per_hour: Decimal | None = None
+    hourly_price_match = _PRICE_PER_HOUR_REGEX.search(cleaned)
+    daily_price_match = _PRICE_PER_DAY_REGEX.search(cleaned)
+    budget_match = _PRICE_REGEX.search(cleaned)
+
+    if hourly_price_match:
+        parsed_hr = Decimal(hourly_price_match.group(1).replace(",", ""))
+        if parsed_hr > 0:
+            max_price_per_hour = parsed_hr
+            rental_model_hint = rental_model_hint or "HOURLY"
+    if daily_price_match:
+        parsed_day = Decimal(daily_price_match.group(1).replace(",", ""))
+        if parsed_day > 0:
+            max_price_per_day = parsed_day
+            rental_model_hint = rental_model_hint or "DAILY"
+
+    if budget_match:
+        raw_amount = budget_match.group(1).replace(",", "")
+        parsed_price = Decimal(raw_amount)
+        unit = (budget_match.group("unit") or "").lower()
+        if parsed_price > 0:
+            if any(tok in unit for tok in ("hour", "hr", "hourly")):
+                max_price_per_hour = max_price_per_hour or parsed_price
+                rental_model_hint = rental_model_hint or "HOURLY"
+            elif any(tok in unit for tok in ("day", "daily")):
+                max_price_per_day = max_price_per_day or parsed_price
+                rental_model_hint = rental_model_hint or "DAILY"
+            elif rental_model_hint == "HOURLY" and rental_days is None:
+                max_price_per_hour = max_price_per_hour or parsed_price
+            else:
+                max_price_per_day = max_price_per_day or parsed_price
 
     postal_code: str | None = None
     pincode_match = _PINCODE_REGEX.search(cleaned)
@@ -376,7 +495,12 @@ def parse_natural_language_query(query: str) -> ParsedSearchFilters:
         state_code=state_code,
         postal_code=postal_code,
         max_price_per_day=max_price_per_day,
+        max_price_per_hour=max_price_per_hour,
         rental_days=rental_days,
+        rental_hours=rental_hours,
+        rental_model_hint=rental_model_hint,
+        driver_required=driver_required,
+        time_of_day_hint=time_of_day_hint,
         unmapped_terms=[],
     )
 
@@ -393,8 +517,20 @@ def summarize_applied_filters(filters: ParsedSearchFilters) -> list[str]:
         chips.append(f"category:{filters.category_slug}")
     if filters.location:
         chips.append(f"location:{filters.location}")
+    if filters.rental_model_hint:
+        chips.append(f"rentalModel:{filters.rental_model_hint}")
+    if filters.driver_required is True:
+        chips.append("driver:with_driver")
+    elif filters.driver_required is False:
+        chips.append("driver:without_driver")
     if filters.max_price_per_day is not None:
         chips.append(f"maxPricePerDay:{filters.max_price_per_day}")
+    if filters.max_price_per_hour is not None:
+        chips.append(f"maxPricePerHour:{filters.max_price_per_hour}")
     if filters.rental_days is not None:
         chips.append(f"rentalDays:{filters.rental_days}")
+    if filters.rental_hours is not None:
+        chips.append(f"rentalHours:{filters.rental_hours}")
+    if filters.time_of_day_hint:
+        chips.append(f"timeOfDay:{filters.time_of_day_hint}")
     return chips

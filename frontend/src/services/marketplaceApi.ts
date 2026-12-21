@@ -1,6 +1,8 @@
 import type {
   ApiResult,
   AvailabilityBlock,
+  AvailabilitySlotsResponse,
+  BookingConflictSummary,
   CropItem,
   CropOperation,
   EquipmentCategory,
@@ -11,6 +13,9 @@ import type {
   IntelligenceRecommendation,
   MarketplaceSearchParams,
   PricingBreakdown,
+  RentalModel,
+  RentalType,
+  TimeSlot,
 } from "@/types/marketplace";
 import {
   extractApiError,
@@ -86,6 +91,52 @@ export interface RawV1Equipment {
   ownerVerified?: boolean;
   RentalPricePerDay?: number;
   rentalPricePerDay?: number;
+  rental_price_per_day?: number;
+  RentalPricePerHour?: number | null;
+  rentalPricePerHour?: number | null;
+  rental_price_per_hour?: number | null;
+  RentalModel?: string;
+  rentalModel?: string;
+  rental_model?: string;
+  MinimumRentalHours?: number;
+  minimumRentalHours?: number;
+  minimum_rental_hours?: number;
+  MaximumRentalHours?: number | null;
+  maximumRentalHours?: number | null;
+  maximum_rental_hours?: number | null;
+  DriverIncluded?: boolean;
+  driverIncluded?: boolean;
+  driver_included?: boolean;
+  FuelIncluded?: boolean;
+  fuelIncluded?: boolean;
+  fuel_included?: boolean;
+  TransportationIncluded?: boolean;
+  transportationIncluded?: boolean;
+  transportation_included?: boolean;
+  AdditionalHourlyCharge?: number;
+  additionalHourlyCharge?: number;
+  additional_hourly_charge?: number;
+  TransportationCharge?: number;
+  transportationCharge?: number;
+  transportation_charge?: number;
+  FuelCharge?: number;
+  fuelCharge?: number;
+  fuel_charge?: number;
+  ServiceArea?: string | null;
+  serviceArea?: string | null;
+  service_area?: string | null;
+  OperatingHoursStart?: string | null;
+  operatingHoursStart?: string | null;
+  operating_hours_start?: string | null;
+  OperatingHoursEnd?: string | null;
+  operatingHoursEnd?: string | null;
+  operating_hours_end?: string | null;
+  AvailableWeekdays?: string | null;
+  availableWeekdays?: string | null;
+  available_weekdays?: string | null;
+  BookingNoticeHours?: number;
+  bookingNoticeHours?: number;
+  booking_notice_hours?: number;
   SecurityDeposit?: number;
   securityDeposit?: number;
   MinimumRentalDays?: number;
@@ -124,6 +175,35 @@ export function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
     item.isAvailable ??
     status.toUpperCase() === "PUBLISHED";
 
+  const rawModel = String(
+    item.RentalModel ?? item.rentalModel ?? item.rental_model ?? "DAILY"
+  ).toUpperCase();
+  const rentalModel: RentalModel =
+    rawModel === "HOURLY" || rawModel === "BOTH" ? rawModel : "DAILY";
+
+  const rentalPricePerDay = Number(
+    item.RentalPricePerDay ??
+      item.rentalPricePerDay ??
+      item.rental_price_per_day ??
+      0
+  );
+  const rawHourly =
+    item.RentalPricePerHour ??
+    item.rentalPricePerHour ??
+    item.rental_price_per_hour;
+  const rentalPricePerHour =
+    rawHourly !== undefined && rawHourly !== null && Number(rawHourly) > 0
+      ? Number(rawHourly)
+      : null;
+
+  const isHourlyOnly = rentalModel === "HOURLY";
+  const displayPrice =
+    isHourlyOnly && rentalPricePerHour
+      ? rentalPricePerHour
+      : rentalPricePerDay > 0
+        ? rentalPricePerDay
+        : rentalPricePerHour ?? 0;
+
   return {
     id: String(item.EquipmentId ?? item.equipmentId ?? item.id ?? ""),
     name:
@@ -144,8 +224,11 @@ export function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
     ownerId: item.OwnerId ?? item.ownerId,
     ownerName: item.OwnerName || item.ownerName || "Equipment Owner",
     ownerVerified: Boolean(item.OwnerVerified ?? item.ownerVerified),
-    rentalPrice: Number(item.RentalPricePerDay ?? item.rentalPricePerDay ?? 0),
-    pricingUnit: "per day",
+    rentalPrice: displayPrice,
+    pricingUnit: isHourlyOnly ? "per hour" : "per day",
+    rentalModel,
+    rentalPricePerDay,
+    rentalPricePerHour,
     securityDeposit:
       item.SecurityDeposit !== undefined
         ? Number(item.SecurityDeposit)
@@ -155,6 +238,67 @@ export function mapV1Equipment(item: RawV1Equipment): EquipmentListing {
     minimumRentalDays: item.MinimumRentalDays ?? item.minimumRentalDays ?? 1,
     maximumRentalDays:
       item.MaximumRentalDays ?? item.maximumRentalDays ?? null,
+    minimumRentalHours: Number(
+      item.MinimumRentalHours ??
+        item.minimumRentalHours ??
+        item.minimum_rental_hours ??
+        1
+    ),
+    maximumRentalHours:
+      item.MaximumRentalHours ??
+      item.maximumRentalHours ??
+      item.maximum_rental_hours ??
+      null,
+    driverIncluded: Boolean(
+      item.DriverIncluded ?? item.driverIncluded ?? item.driver_included ?? false
+    ),
+    fuelIncluded: Boolean(
+      item.FuelIncluded ?? item.fuelIncluded ?? item.fuel_included ?? false
+    ),
+    transportationIncluded: Boolean(
+      item.TransportationIncluded ??
+        item.transportationIncluded ??
+        item.transportation_included ??
+        false
+    ),
+    additionalHourlyCharge: Number(
+      item.AdditionalHourlyCharge ??
+        item.additionalHourlyCharge ??
+        item.additional_hourly_charge ??
+        0
+    ),
+    transportationCharge: Number(
+      item.TransportationCharge ??
+        item.transportationCharge ??
+        item.transportation_charge ??
+        0
+    ),
+    fuelCharge: Number(
+      item.FuelCharge ?? item.fuelCharge ?? item.fuel_charge ?? 0
+    ),
+    serviceArea:
+      item.ServiceArea ?? item.serviceArea ?? item.service_area ?? null,
+    operatingHoursStart:
+      item.OperatingHoursStart ??
+      item.operatingHoursStart ??
+      item.operating_hours_start ??
+      null,
+    operatingHoursEnd:
+      item.OperatingHoursEnd ??
+      item.operatingHoursEnd ??
+      item.operating_hours_end ??
+      null,
+    availableWeekdays:
+      item.AvailableWeekdays ??
+      item.availableWeekdays ??
+      item.available_weekdays ??
+      null,
+    bookingNoticeHours: Number(
+      item.BookingNoticeHours ??
+        item.bookingNoticeHours ??
+        item.booking_notice_hours ??
+        0
+    ),
     status,
     isAvailable,
     imageUrl: item.ImageUrl ?? item.imageUrl ?? null,
@@ -252,11 +396,120 @@ export async function fetchEquipmentDetail(
   };
 }
 
-// Fetch booked and blocked availability ranges for an equipment item.
+// Normalize a raw time slot object from /api/v1/equipment/{id}/availability.
+function mapTimeSlot(raw: Record<string, unknown>, availableDefault: boolean): TimeSlot {
+  return {
+    startAt: String(raw.startAt ?? raw.StartAt ?? raw.start_at ?? ""),
+    endAt: String(raw.endAt ?? raw.EndAt ?? raw.end_at ?? ""),
+    startTime: String(raw.startTime ?? raw.StartTime ?? raw.start_time ?? ""),
+    endTime: String(raw.endTime ?? raw.EndTime ?? raw.end_time ?? ""),
+    available: Boolean(raw.available ?? raw.Available ?? availableDefault),
+    reason: (raw.reason ?? raw.Reason ?? null) as string | null,
+  };
+}
+
+// Fetch availability: either raw blocks/ranges (no params) or structured time slots for a date.
 export async function fetchEquipmentAvailability(
   equipmentId: string | number
-): Promise<AvailabilityBlock[]> {
-  const res = await httpClient.get(`/availability/equipment/${equipmentId}`);
+): Promise<AvailabilityBlock[]>;
+export async function fetchEquipmentAvailability(
+  equipmentId: string | number,
+  params: {
+    date: string;
+    rentalType?: RentalType;
+    durationHours?: number;
+  },
+  signal?: AbortSignal
+): Promise<AvailabilitySlotsResponse>;
+export async function fetchEquipmentAvailability(
+  equipmentId: string | number,
+  params?: {
+    date: string;
+    rentalType?: RentalType;
+    durationHours?: number;
+  },
+  signal?: AbortSignal
+): Promise<AvailabilityBlock[] | AvailabilitySlotsResponse> {
+  if (params && params.date) {
+    const res = await httpClient.get(`/equipment/${equipmentId}/availability`, {
+      params: {
+        date: params.date,
+        rentalType: params.rentalType || undefined,
+        durationHours: params.durationHours || undefined,
+      },
+      signal,
+    });
+    const raw = unwrapEnvelope<Record<string, unknown>>(res.data);
+    const rawAvailable = (raw?.availableSlots ?? raw?.available_slots ?? []) as Array<
+      Record<string, unknown>
+    >;
+    const rawUnavailable = (raw?.unavailableSlots ?? raw?.unavailable_slots ?? []) as Array<
+      Record<string, unknown>
+    >;
+    const rawMaintenance = (raw?.maintenanceBlocks ??
+      raw?.maintenance_blocks ??
+      raw?.blocks ??
+      []) as Array<Record<string, unknown>>;
+    const rawConflicts = (raw?.bookingConflicts ??
+      raw?.booking_conflicts ??
+      []) as Array<Record<string, unknown>>;
+    const rawOpHours = (raw?.operatingHours ?? raw?.operating_hours) as
+      | Record<string, unknown>
+      | undefined;
+
+    return {
+      equipmentId: Number(raw?.equipmentId ?? raw?.equipment_id ?? equipmentId),
+      date: (raw?.date as string | undefined) ?? params.date,
+      rentalType: (raw?.rentalType ?? raw?.rental_type ?? params.rentalType) as
+        | RentalType
+        | undefined,
+      operatingHours: rawOpHours
+        ? {
+            start: String(rawOpHours.start ?? "06:00"),
+            end: String(rawOpHours.end ?? "20:00"),
+          }
+        : undefined,
+      availableSlots: Array.isArray(rawAvailable)
+        ? rawAvailable.map((s) => mapTimeSlot(s, true))
+        : [],
+      unavailableSlots: Array.isArray(rawUnavailable)
+        ? rawUnavailable.map((s) => mapTimeSlot(s, false))
+        : [],
+      maintenanceBlocks: Array.isArray(rawMaintenance)
+        ? rawMaintenance.map((b) => ({
+            availabilityBlockId: Number(
+              b.availabilityBlockId ?? b.AvailabilityBlockId ?? 0
+            ),
+            equipmentId: Number(b.equipmentId ?? b.EquipmentId ?? equipmentId),
+            startAt: String(b.startAt ?? b.StartAt ?? ""),
+            endAt: String(b.endAt ?? b.EndAt ?? ""),
+            blockType: String(b.blockType ?? b.BlockType ?? "MAINTENANCE"),
+            reason: (b.reason ?? b.Reason ?? null) as string | null,
+          }))
+        : [],
+      bookingConflicts: Array.isArray(rawConflicts)
+        ? rawConflicts.map(
+            (c): BookingConflictSummary => ({
+              startAt: String(c.startAt ?? c.StartAt ?? ""),
+              endAt: String(c.endAt ?? c.EndAt ?? ""),
+              status: String(c.status ?? c.Status ?? "BOOKED"),
+            })
+          )
+        : [],
+      minimumDuration:
+        raw?.minimumDuration !== undefined
+          ? Number(raw.minimumDuration)
+          : undefined,
+      maximumDuration:
+        raw?.maximumDuration !== undefined && raw?.maximumDuration !== null
+          ? Number(raw.maximumDuration)
+          : null,
+    };
+  }
+
+  const res = await httpClient.get(`/availability/equipment/${equipmentId}`, {
+    signal,
+  });
   const data = unwrapEnvelope<
     | {
         blocks?: Array<Record<string, unknown>>;
@@ -617,9 +870,12 @@ export async function fetchCropOperations(
 // Estimate deterministic rental pricing via POST /api/v1/intelligence/pricing/estimate.
 export async function estimatePricing(payload: {
   equipmentId?: number;
+  rentalType?: RentalType;
   rentalPricePerDay?: number;
+  rentalPricePerHour?: number;
   securityDeposit?: number;
   rentalDays?: number;
+  rentalHours?: number;
   startAt?: string;
   endAt?: string;
   includeTax?: boolean;
@@ -630,9 +886,39 @@ export async function estimatePricing(payload: {
     (raw.lineItems as Array<Record<string, unknown>>) ?? [];
   return {
     currencyCode: String(raw.currencyCode ?? "INR"),
+    rentalType: (raw.rentalType ?? raw.rental_type ?? payload.rentalType) as
+      | RentalType
+      | undefined,
     rentalDays: Number(raw.rentalDays ?? 1),
+    rentalHours:
+      raw.rentalHours !== undefined && raw.rentalHours !== null
+        ? Number(raw.rentalHours)
+        : raw.rental_hours !== undefined && raw.rental_hours !== null
+          ? Number(raw.rental_hours)
+          : null,
     rentalPricePerDay: Number(raw.rentalPricePerDay ?? 0),
+    rentalPricePerHour:
+      raw.rentalPricePerHour !== undefined && raw.rentalPricePerHour !== null
+        ? Number(raw.rentalPricePerHour)
+        : raw.rental_price_per_hour !== undefined &&
+            raw.rental_price_per_hour !== null
+          ? Number(raw.rental_price_per_hour)
+          : null,
     baseRentalAmount: Number(raw.baseRentalAmount ?? 0),
+    driverIncluded:
+      raw.driverIncluded !== undefined
+        ? Boolean(raw.driverIncluded)
+        : undefined,
+    transportationCharge:
+      raw.transportationCharge !== undefined
+        ? Number(raw.transportationCharge)
+        : undefined,
+    fuelCharge:
+      raw.fuelCharge !== undefined ? Number(raw.fuelCharge) : undefined,
+    additionalCharges:
+      raw.additionalCharges !== undefined
+        ? Number(raw.additionalCharges)
+        : undefined,
     securityDeposit: Number(raw.securityDeposit ?? 0),
     bookingChargesTotal: Number(raw.bookingChargesTotal ?? 0),
     serviceFeeAmount: Number(raw.serviceFeeAmount ?? 0),
@@ -642,6 +928,8 @@ export async function estimatePricing(payload: {
     taxAmount: Number(raw.taxAmount ?? 0),
     netRentalCost: Number(raw.netRentalCost ?? 0),
     totalPayable: Number(raw.totalPayable ?? 0),
+    estimatedTotal:
+      raw.estimatedTotal !== undefined ? Number(raw.estimatedTotal) : undefined,
     lineItems: rawLineItems.map((li) => ({
       chargeType: String(li.chargeType ?? ""),
       description: String(li.description ?? ""),
