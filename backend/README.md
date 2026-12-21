@@ -1,8 +1,6 @@
 # AgriRent Backend (Python FastAPI + SQL Server)
 
-Progressive migration backend for **AgriRent**, built with **Python 3.11**, **FastAPI**, **SQLAlchemy 2.x**, and **pyodbc** connecting to the existing `AgriRentDB` Microsoft SQL Server database.
-
-> **Coexistence Note:** Legacy Express files (`server.js`, `routes/`, `controllers/`, `models/`) remain temporarily inside `Backend/` on port `5000` until each equivalent `/api/v1` FastAPI module on port `8000` is implemented, tested, and verified.
+Backend API for **AgriRent**, built with **Python 3.11**, **FastAPI**, **SQLAlchemy 2.x**, and **pyodbc** connecting to the existing `AgriRentDB` Microsoft SQL Server database. Intelligence engines (NL query parser, recommendation, pricing estimator, and regional agriculture context) run in-process under `/api/v1/intelligence/*`.
 
 ## Local Setup (Windows Authentication)
 

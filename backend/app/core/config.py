@@ -52,11 +52,6 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # Intelligence now runs in-process (no separate port 8001 service needed).
-    # Kept optional/deprecated for backwards compatibility with older configs.
-    INTELLIGENCE_SERVICE_URL: str | None = None
-    INTELLIGENCE_TIMEOUT_SECONDS: float = 10.0
-
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> Settings:
         if (

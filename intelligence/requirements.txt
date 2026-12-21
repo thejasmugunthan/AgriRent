@@ -1,7 +1,0 @@
-fastapi==0.168.3
-uvicorn[standard]==0.58.0
-sqlalchemy==2.0.59
-pyodbc==5.5.0
-pydantic==2.14.4
-pydantic-settings==2.16.4
-httpx==0.29.0
